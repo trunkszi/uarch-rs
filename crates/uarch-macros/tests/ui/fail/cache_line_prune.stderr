@@ -1,0 +1,5 @@
+error: unsupported macro mode
+ --> tests/ui/fail/cache_line_prune.rs:3:14
+  |
+3 | #[cache_line(prune)]
+  |              ^^^^^

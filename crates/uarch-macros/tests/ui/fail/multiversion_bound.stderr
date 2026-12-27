@@ -1,0 +1,5 @@
+error: arch type cannot occur in generic bounds, defaults or where predicates
+ --> tests/ui/fail/multiversion_bound.rs:4:23
+  |
+4 | fn bad<T: Into<Option<A>>, A: Arch>(arch: A, value: T) {}
+  |                       ^

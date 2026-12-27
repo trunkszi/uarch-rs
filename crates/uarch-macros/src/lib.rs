@@ -52,7 +52,22 @@ pub fn cold_sink(attr: TokenStream, item: TokenStream) -> TokenStream {
     )
 }
 
-/// Specialize an Arch-generic free function for all supported hardware tiers.
+/// Specialize a free function or an inherent method for each supported tier.
+///
+/// Declare exactly one type parameter as `A: Arch`. Its only use in the
+/// signature must be `arch: A`, first after an optional `self`, `mut self`,
+/// `&self` or `&mut self` receiver. Trait implementations and associated
+/// functions without a receiver are unsupported.
+///
+/// Other type and const parameters, lifetimes and `where` bounds are forwarded.
+/// Rust functions cannot supply generic defaults. A written const default is
+/// removed, so the argument must still be inferred or supplied explicitly.
+///
+/// By default the input token determines the tier. With `#[multiversion(prune)]`,
+/// the compilation target sets a minimum tier and lower clones are omitted.
+/// This can change the tier observed by the body even for a scalar token.
+/// A V3 baseline retains the slow-PDEP variant. Combine the option with
+/// `crate = "::uarch"` to specify the expansion path.
 #[proc_macro_attribute]
 pub fn multiversion(attr: TokenStream, item: TokenStream) -> TokenStream {
     output(syn::parse(attr).and_then(|options| multiversion::expand(options, syn::parse(item)?)))

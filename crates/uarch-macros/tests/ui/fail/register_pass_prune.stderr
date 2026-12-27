@@ -1,0 +1,5 @@
+error: unsupported macro mode
+ --> tests/ui/fail/register_pass_prune.rs:3:17
+  |
+3 | #[register_pass(prune)]
+  |                 ^^^^^

@@ -36,7 +36,7 @@ impl Parse for Options {
                     input.parse::<Token![=]>()?;
                     result.lines = Some(input.parse()?);
                 }
-                "c_abi" | "full" => {
+                "c_abi" | "full" | "prune" => {
                     if result.mode.is_some() {
                         return Err(syn::Error::new(key.span(), "conflicting macro modes"));
                     }

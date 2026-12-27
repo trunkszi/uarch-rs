@@ -1,5 +1,15 @@
-error: first parameter must be arch: A on a free function
- --> tests/ui/fail/multiversion_self.rs:6:1
+error: `self` parameter is only allowed in associated functions
+ --> tests/ui/fail/multiversion_self.rs:6:17
   |
 6 | fn bad<A: Arch>(&self, arch: A) {}
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |                 ^^^^^ not semantically valid as function parameter
+  |
+  = note: associated functions are those in `impl` or `trait` definitions
+
+error[E0433]: cannot find `Self` in this scope
+ --> tests/ui/fail/multiversion_self.rs:5:1
+  |
+5 | #[multiversion]
+  | ^^^^^^^^^^^^^^^ `Self` is only available in impls, traits, and type definitions
+  |
+  = note: this error originates in the attribute macro `multiversion` (in Nightly builds, run with -Z macro-backtrace for more info)

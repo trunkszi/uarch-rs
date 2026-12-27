@@ -1,0 +1,5 @@
+error: arch type cannot occur in generic bounds, defaults or where predicates
+ --> tests/ui/fail/multiversion_where_direct.rs:6:5
+  |
+6 |     A: Copy,
+  |     ^

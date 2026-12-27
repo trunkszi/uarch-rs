@@ -1,0 +1,5 @@
+error: expected self, mut self, &self or &mut self
+ --> tests/ui/fail/multiversion_receiver.rs:6:21
+  |
+6 |     fn bad<A: Arch>(self: Box<Self>, arch: A) {}
+  |                     ^^^^^^^^^^^^^^^

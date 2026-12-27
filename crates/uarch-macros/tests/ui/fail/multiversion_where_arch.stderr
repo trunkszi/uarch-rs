@@ -1,0 +1,5 @@
+error: bind Arch only on the single architecture parameter
+ --> tests/ui/fail/multiversion_where_arch.rs:4:45
+  |
+4 | fn bad<A: Arch, T>(arch: A, value: T) where T: Arch {}
+  |                                             ^^^^^^^
