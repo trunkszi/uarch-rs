@@ -22,10 +22,11 @@ impl CpuidSource for HardwareCpuid {
     fn cpuid(&self, leaf: u32, subleaf: u32) -> CpuidRegisters {
         #[cfg(target_arch = "x86_64")]
         {
-            #[allow(unused_unsafe)] // The intrinsic became safe after the supported MSRV.
+            // The intrinsic is unsafe on the minimum supported Rust version.
+            let read: unsafe fn(u32, u32) -> _ = core::arch::x86_64::__cpuid_count;
             // SAFETY: CPUID is part of the x86_64 baseline; unsupported leaves
             // are interpreted only after checking their maximum-leaf values.
-            let r = unsafe { core::arch::x86_64::__cpuid_count(leaf, subleaf) };
+            let r = unsafe { read(leaf, subleaf) };
             CpuidRegisters {
                 eax: r.eax,
                 ebx: r.ebx,
@@ -61,8 +62,8 @@ pub(crate) fn available<S: CpuidSource>(src: &S, leaf: u32) -> bool {
     src.cpuid(max_leaf, 0).eax >= leaf
 }
 
-pub(crate) fn feature<S: CpuidSource>(src: &S, name: &str) -> bool {
-    let (leaf, register, bit) = match name {
+pub(crate) fn feature_location(name: &str) -> Option<(u32, u32, u32)> {
+    Some(match name {
         "sse3" => (1, 2, 0),
         "ssse3" => (1, 2, 9),
         "fma" => (1, 2, 12),
@@ -83,7 +84,13 @@ pub(crate) fn feature<S: CpuidSource>(src: &S, name: &str) -> bool {
         "avx512bw" => (7, 1, 30),
         "avx512vl" => (7, 1, 31),
         "lzcnt" => (0x8000_0001, 2, 5),
-        _ => return false,
+        _ => return None,
+    })
+}
+
+pub(crate) fn feature<S: CpuidSource>(src: &S, name: &str) -> bool {
+    let Some((leaf, register, bit)) = feature_location(name) else {
+        return false;
     };
     if !available(src, leaf) {
         return false;
@@ -152,26 +159,48 @@ pub(crate) fn vendor<S: CpuidSource>(src: &S) -> [u8; 12] {
     bytes
 }
 
-#[cfg(target_arch = "x86_64")]
-#[derive(Debug, Clone)]
-pub(crate) struct Snapshot {
+pub(crate) fn encode_family_model(family: u16, model: u16) -> Option<u32> {
+    if family > 270 || model > 255 || (family < 15 && family != 6 && model > 15) {
+        return None;
+    }
+    let eax = u32::from(family.min(15)) << 8
+        | u32::from(family.saturating_sub(15)) << 20
+        | u32::from(model & 15) << 4
+        | u32::from(model & 0xf0) << 12;
+    (family_model(eax) == (family, model)).then_some(eax)
+}
+
+/// Observed subleaf-zero registers. A snapshot carries no execution capability.
+///
+/// ```compile_fail
+/// use uarch_detect::cpuid::CpuidSnapshot;
+/// fn issue(snapshot: CpuidSnapshot) -> uarch_arch::Tier {
+///     snapshot.into()
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CpuidSnapshot {
     pub(crate) basic: CpuidRegisters,
     pub(crate) signature: CpuidRegisters,
     pub(crate) structured: CpuidRegisters,
     pub(crate) extended: CpuidRegisters,
     pub(crate) extended_features: CpuidRegisters,
+    pub(crate) power_management: CpuidRegisters,
     pub(crate) xcr0: Option<u64>,
 }
 
-#[cfg(target_arch = "x86_64")]
-impl CpuidSource for Snapshot {
-    fn cpuid(&self, leaf: u32, _subleaf: u32) -> CpuidRegisters {
+impl CpuidSource for CpuidSnapshot {
+    fn cpuid(&self, leaf: u32, subleaf: u32) -> CpuidRegisters {
+        if subleaf != 0 {
+            return CpuidRegisters::default();
+        }
         match leaf {
             0 => self.basic,
             1 => self.signature,
             7 => self.structured,
             0x8000_0000 => self.extended,
             0x8000_0001 => self.extended_features,
+            0x8000_0007 => self.power_management,
             _ => CpuidRegisters::default(),
         }
     }
@@ -180,8 +209,7 @@ impl CpuidSource for Snapshot {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
-impl Snapshot {
+impl CpuidSnapshot {
     pub(crate) fn from_source(src: &impl CpuidSource) -> Self {
         Self {
             basic: src.cpuid(0, 0),
@@ -189,6 +217,7 @@ impl Snapshot {
             structured: src.cpuid(7, 0),
             extended: src.cpuid(0x8000_0000, 0),
             extended_features: src.cpuid(0x8000_0001, 0),
+            power_management: src.cpuid(0x8000_0007, 0),
             xcr0: src.xcr0(),
         }
     }

@@ -114,3 +114,59 @@ fn audit_preserves_thread_affinity() {
         assert_eq!(mask(&before), mask(&after));
     }
 }
+
+#[test]
+fn capability_reports_domain_evidence() -> Result<(), DetectError> {
+    use uarch_detect::{DomainEvidence, detect_with_evidence};
+    let policy = DetectPolicy::default();
+    let outcome = detect_with_evidence(policy)?;
+    eprintln!("domain observation: {outcome:?}");
+    assert_eq!(detect(policy)?, outcome.tier);
+    assert_eq!(
+        outcome.degraded_to_scalar,
+        outcome.evidence == DomainEvidence::UnverifiedFallback
+    );
+    if outcome.degraded_to_scalar {
+        assert!(matches!(outcome.tier, Tier::Scalar(_)));
+        let strict = DetectPolicy {
+            domain: uarch_detect::ExecutionDomainPolicy::RequireHomogeneous,
+            ..policy
+        };
+        assert_eq!(
+            detect_with_evidence(strict),
+            Err(DetectError::UnverifiedExecutionDomain)
+        );
+    }
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    if let Observed::Known(cpus) = HostHardwareAudit::probe().affinity_cpus {
+        if cpus.len() == 1 {
+            assert_eq!(outcome.evidence, DomainEvidence::DirectSingleton);
+        } else if let Ok(text) = std::fs::read_to_string("/proc/cpuinfo")
+            && let Some(sources) =
+                uarch_detect::host::parse_proc_cpuinfo(&text, &cpus, &uarch_detect::HardwareCpuid)
+        {
+            assert!(!outcome.degraded_to_scalar);
+            assert!(matches!(
+                outcome.evidence,
+                DomainEvidence::PerCpuCpuidDevice | DomainEvidence::ProcCpuinfoCrossChecked
+            ));
+            if outcome.evidence == DomainEvidence::ProcCpuinfoCrossChecked {
+                use uarch_detect::CpuidSource;
+                assert_eq!(
+                    HostHardwareAudit::probe().invariant_tsc,
+                    Observed::Known(
+                        sources
+                            .iter()
+                            .all(|v| v.cpuid(0x8000_0007, 0).edx & 256 != 0)
+                    )
+                );
+            }
+        }
+    }
+    #[cfg(target_arch = "aarch64")]
+    assert_eq!(
+        outcome.evidence == DomainEvidence::LinuxHwcap,
+        uarch_detect::hwcap::neon_supported()
+    );
+    Ok(())
+}
