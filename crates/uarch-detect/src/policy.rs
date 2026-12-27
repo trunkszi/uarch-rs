@@ -4,10 +4,10 @@
 //! [`WidePolicy::Auto`] also requires a known preference on every CPU.
 //!
 //! # Deployment & Thread Pinning
-//! Pin production worker threads to one CPU before [`crate::detect`] to avoid
-//! needing read access to Linux `/dev/cpu/N/cpuid` across a multi-CPU mask.
-//! Without that evidence, [`ExecutionDomainPolicy::CommonSubset`] permits only
-//! Scalar; [`ExecutionDomainPolicy::RequireHomogeneous`] returns an error.
+//! Pin a Linux x86_64 worker to one CPU for direct CPUID and XGETBV checks.
+//! If multi-CPU `/dev/cpu/N/cpuid` reads fail, detection cross-checks
+//! `/proc/cpuinfo` against local CPUID and XCR0. Without verified evidence,
+//! [`ExecutionDomainPolicy::CommonSubset`] returns Scalar and [`ExecutionDomainPolicy::RequireHomogeneous`] fails.
 //! Otherwise V3-capable hypervisor guests (`CPUID.1:ECX[31]`) select
 //! `X86V3SlowPdep` with default [`UnknownPdep::Conservative`]. Opting into
 //! [`UnknownPdep::AssumeFast`] overrides unknown cost, while recognized slow

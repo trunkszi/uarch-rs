@@ -1,17 +1,13 @@
 # uarch-rs
 
-<div align="center">
-
 [![Rust](https://img.shields.io/badge/Rust-2024_Edition_(MSRV_1.95)-orange.svg)](https://www.rust-lang.org/)
 [![no_std](https://img.shields.io/badge/Core_%26_Arch-no__std-blue.svg)](crates/uarch-core)
 [![ISA](https://img.shields.io/badge/ISA-x86__64_%26_AArch64-green.svg)](crates/uarch-arch)
 [![Verification](https://img.shields.io/badge/Verification-LLVM_IR_%2F_ASM_%2F_MCA_%2F_Miri-purple.svg)](xtask)
 
-**Turn microarchitectural intent into proven Rust layouts, explicit dataflow, audited ISA dispatch, and measurable hot-loop improvements.**
+Turn microarchitectural intent into proven Rust layouts, explicit dataflow, audited ISA dispatch, and measurable hot-loop improvements.
 
 [English](README.md) | [Chinese (zh-CN)](README.zh-CN.md)
-
-</div>
 
 ---
 
@@ -140,6 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let divisor = NonZeroU64::new(7).ok_or("zero divisor")?;
     let fast = FastDivisorU64::new(divisor);
     assert_eq!(fast.div_rem(100), (14, 2));
+    assert_eq!(fast.div_rem_branchless(100), (14, 2));
     assert_eq!(PowerOfTwo::<3>::wrap_usize(11), 3);
 
     let mut storage = [0u64; 8];
@@ -161,14 +158,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `predicate(flag)`, `Predicate::new(flag)`, and `Predicate::from(flag)` construct the same normalized predicate.
 
-`select_register` evaluates both arms, so it cannot guard an invalid access. `get_masked` can deliberately map an oversized index onto the sentinel; use `get` when checked physical indexing is intended. `reduce_lanes` uses identity for each lane and combines init once.
+`select_register` uses `core::hint::select_unpredictable` for machine words. The compiler can reuse comparison flags or discard unused results. The instruction sequence depends on the target. `select_register` evaluates both arms, so it cannot guard an invalid access. `get_masked` can deliberately map an oversized index onto the sentinel; use `get` when checked physical indexing is intended. `reduce_lanes` uses identity for each lane and combines init once.
 
 ### Detect once, dispatch at the boundary
 
 ```rust
 use uarch::{ArchVisitor, prelude::*};
 
-#[multiversion]
+#[multiversion(prune)]
 fn gather<A: Arch>(arch: A, value: u64, mask: u64) -> u64 {
     arch.bit_gather(value, mask)
 }
@@ -181,14 +178,26 @@ impl ArchVisitor for Gather {
     }
 }
 
-fn main() -> Result<(), uarch::detect::DetectError> {
-    let tier = uarch::detect::detect(DetectPolicy::default())?;
-    assert_eq!(tier.dispatch(Gather), 10);
+fn main() -> Result<(), DetectError> {
+    let outcome: DetectOutcome = detect_with_evidence(DetectPolicy {
+        wide: WidePolicy::Auto,
+        ..DetectPolicy::default()
+    })?;
+    if outcome.evidence == DomainEvidence::UnverifiedFallback {
+        assert!(outcome.degraded_to_scalar);
+    }
+    assert_eq!(outcome.tier.dispatch(Gather), 10);
     Ok(())
 }
 ```
 
-Configure worker affinity before detection and preserve the audited CPU domain for all threads receiving a token. On Linux, multi-CPU x86 audits need readable `/dev/cpu/N/cpuid`; default policy returns Scalar if evidence is unavailable, while `RequireHomogeneous` returns an error. The detector does not change affinity. Default `Max256` avoids automatic AVX-512 selection, and conservative unknown-cost policy avoids assuming fast PEXT/PDEP in virtualized environments.
+`#[multiversion]` supports free functions and inherent methods with additional type parameters, lifetimes, const generics, and `where` bounds. Put `arch: A` first after any receiver and declare `A: Arch`. By default the input token selects the implementation. `#[multiversion(prune)]` omits clones below the compilation baseline, so even a Scalar token can run a more specialized body. V3 retains `X86V3SlowPdep`, V4 keeps one x86 implementation, and an AArch64 NEON baseline omits the scalar clone.
+
+Configure worker affinity before detection and keep every thread using a token in the audited CPU domain. Detection leaves affinity unchanged. On Linux x86_64, a single allowed CPU permits direct CPUID and XGETBV checks. For multiple CPUs the detector first reads each `/dev/cpu/N/cpuid`. If that snapshot is incomplete, it cross-checks trusted `/proc/cpuinfo` records against local CPUID and XCR0. Success on this path yields `DomainEvidence::ProcCpuinfoCrossChecked`.
+
+`detect_with_evidence` returns a `DetectOutcome` whose `DomainEvidence` identifies the source. With insufficient evidence, the default `CommonSubset` returns Scalar with `UnverifiedFallback` and sets `degraded_to_scalar` to true. A verified scalar result leaves this flag false. `RequireHomogeneous` fails if evidence is missing or ISA support differs.
+
+The default `WidePolicy::Max256` caps x86 vector width at 256 bits. `WidePolicy::Auto` requires V4 support and a recognized native preference for wide vectors on every CPU. Known downclocking models avoid V4 even with `Allow512`. The default policy treats unknown PEXT/PDEP cost conservatively in guests. On Linux AArch64, `uarch::detect::hwcap::sve_supported` and `uarch::detect::hwcap::sve2_supported` report process capabilities only. Dispatch still uses NEON or Scalar.
 
 ### Run the Bad-vs-Good suite
 
@@ -201,6 +210,8 @@ The suite checks output parity, batches short operations above timer resolution,
 ---
 
 `FastDivisorU32` and `FastDivisorU64` share const `new`, `divisor`, `is_power_of_two`, `div`, `rem`, `div_rem` and `is_multiple_of`. `PowerOfTwo` offers explicit-width division, remainders and checked alignment arithmetic. `Bitmap64` supports forward/reverse set-bit traversal, set algebra and const updates.
+
+Prefer `div`, `rem`, or `div_rem` for a loop-invariant divisor. When a lookup table mixes divisor classes, use `FastDivisorU64::div_branchless`, `rem_branchless`, or `div_rem_branchless` to avoid branching on the divisor class.
 
 `CacheAligned<T>` and `Isolated<T>` align storage to at least 64 and 128 bytes with the same value access and standard traits. They may contain padding and do not imply `NoPadding`. `#[cache_line(lines = N)]` proves exactly N full 64-byte lines, including 192-byte and 320-byte records. `#[isolated]` selects 128-byte alignment; `#[isolated(full)]` also proves exact 128-byte occupancy. `assert_layout!` locks size, alignment and optional offsets.
 
@@ -241,7 +252,7 @@ cargo xtask bench
 
 Set `BENCH_BINARY` to the actual path printed by `cargo bench -p uarch --bench main --no-run --locked`. In the executable command above, one operation is the whole benchmark process, including startup/harness overhead. Named-probe counts include loop, runner, and startup overhead. Hardware permissions and events are checked; unavailable measurements are `NotRun`/`Unsupported`, never an invented pass. Use `cargo xtask <gate> --help` for the exact interface.
 
-`CARGO_TARGET_DIR=/tmp/uarch-check-target cargo xtask lint` keeps artifacts outside the checkout. Codegen audit builds disable LTO locally to emit native ELF objects directly; normal release/bench builds retain Thin LTO.
+`CARGO_TARGET_DIR="$HOME/.cache/uarch-check-target" cargo xtask lint` keeps artifacts outside the checkout. Codegen audit builds disable LTO locally to emit native ELF objects directly; normal release/bench builds retain Thin LTO.
 
 ## Platforms and toolchains
 
@@ -295,7 +306,7 @@ UARCH_GEM5_BIN=/path/to/gem5.opt cargo xtask gem5-gate --cpu zen4-o3,zen5-o3
 python3 scripts/gem5/o3_sim.py --profile neoverse-v2 --dump-profile-json
 ```
 
-MCA checks 29 concrete probes, using baseline x86-64, x86-64-v3, or x86-64-v4 compilation as appropriate. The default x86 model matrix is `znver4,znver5,sapphirerapids`; AArch64 selects `neoverse-v2` when architecture-specific probe budgets are available. Overrides accept comma-separated LLVM CPU models. Empty elements and malformed names fail. Each probe's reference model uses its declared bound; other models use 1.25 times that bound. The assembly CPU and modeled CPU are reported separately. This does not execute another CPU's instructions on the host.
+MCA checks 31 concrete probes, including `flow_select_register_cmp_u64` and `fast_divisor_u64_div_branchless`. Each uses baseline x86-64, x86-64-v3, or x86-64-v4 compilation as appropriate. The default x86 model matrix is `znver4,znver5,sapphirerapids`; AArch64 selects `neoverse-v2` when architecture-specific probe budgets are available. `--cpu` overrides `UARCH_MCA_CPU`. Both accept comma-separated LLVM CPU models. Empty elements and malformed names fail. Each probe's reference model uses its declared bound; other models use 1.25 times that bound. The assembly CPU and modeled CPU are reported separately. This does not execute another CPU's instructions on the host.
 
 `gem5-gate` builds an optimized guest path and verifies all seven portable probes natively at N=64 before resolving `UARCH_GEM5_BIN` or searching PATH for `gem5.fast`/`gem5.opt`. An explicit invalid path fails; an absent simulator reports `NotRun` with nonzero exit status. No simulator is downloaded. The freestanding static ELF guest has no libc, dynamic interpreter or CLI runtime. It uses raw write/exit_group syscalls and monomorphic target/checksum loops; the host oracle stays outside the guest. Both argument forms, with or without `__gem5-probe`, are accepted.
 
