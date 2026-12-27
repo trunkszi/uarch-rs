@@ -2,14 +2,27 @@
 
 use uarch_core::flow::{cold_path, predicate};
 
-// Monomorphic symbol so the asm gate can find `test`/`cmovne` or `csel`.
+// Keep the boolean-input control separate from the comparison probe.
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub fn flow_select_register_u64(cond: bool, if_true: u64, if_false: u64) -> u64 {
     predicate(cond).select_register(if_true, if_false)
 }
 
-// Monomorphic symbol for the `select_unpredictable` hint path.
+/// Expose the comparison so the gate can detect redundant flag materialization.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub fn flow_select_register_cmp_u64(left: u64, right: u64, if_true: u64, if_false: u64) -> u64 {
+    predicate(left < right).select_register(if_true, if_false)
+}
+
+// Identical lowering otherwise aliases the two independently audited symbols.
+// SAFETY: Only executable code is placed in this dedicated text section.
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__TEXT,__flow_select"))]
+#[cfg_attr(
+    not(target_vendor = "apple"),
+    unsafe(link_section = ".text.flow_select_u64")
+)]
 #[unsafe(no_mangle)]
 #[inline(never)]
 pub fn flow_select_u64(cond: bool, if_true: u64, if_false: u64) -> u64 {
