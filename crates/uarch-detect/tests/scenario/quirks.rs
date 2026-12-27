@@ -29,6 +29,7 @@ fn slow_microcode_stays_software() {
     ] {
         let mut src = intel_v4();
         identify(&mut src, vendor, signature);
+        assert!(!uarch_detect::quirks::prefer_wide(&src));
         assert_eq!(classify(&src, aggressive), TierId::X86V3SlowPdep);
     }
 }
@@ -72,5 +73,69 @@ fn later_intel_families_are_fast() {
             uarch_detect::quirks::PdepCost::Fast
         );
         assert_eq!(classify(&src, DetectPolicy::default()), TierId::X86V3);
+    }
+}
+
+#[test]
+fn downclock_models_stay_narrow_in_guests() {
+    let wide = DetectPolicy {
+        wide: WidePolicy::Allow512,
+        unknown_pdep: UnknownPdep::AssumeFast,
+        ..DetectPolicy::default()
+    };
+    for model in [0x55, 0x6a, 0x6c, 0x7d, 0x7e, 0x8c, 0x8d, 0xa7] {
+        let mut src = intel_v4();
+        identify(
+            &mut src,
+            b"GenuineIntel",
+            0x600 | (model & 0xf0) << 12 | (model & 15) << 4,
+        );
+        for guest in [false, true] {
+            if guest {
+                src.entries.entry((1, 0)).or_default().ecx |= 1 << 31;
+            }
+            assert!(uarch_detect::quirks::avoid_wide(&src), "model {model:#x}");
+            assert!(!uarch_detect::quirks::prefer_wide(&src));
+            assert_eq!(classify(&src, wide), TierId::X86V3);
+        }
+    }
+}
+
+#[test]
+fn auto_requires_known_native_hardware() {
+    let auto = DetectPolicy {
+        wide: WidePolicy::Auto,
+        unknown_pdep: UnknownPdep::AssumeFast,
+        ..DetectPolicy::default()
+    };
+    let wide = DetectPolicy {
+        wide: WidePolicy::Allow512,
+        ..auto
+    };
+    for (vendor, signature) in [
+        (b"AuthenticAMD", 0x00a6_0f10),
+        (b"AuthenticAMD", 0x00b0_0f00),
+        (b"GenuineIntel", 0x0008_06f0),
+        (b"GenuineIntel", 0x000c_06f0),
+        (b"GenuineIntel", 0x000a_06d0),
+        (b"GenuineIntel", 0x000a_06e0),
+    ] {
+        let mut src = intel_v4();
+        identify(&mut src, vendor, signature);
+        assert!(uarch_detect::quirks::prefer_wide(&src));
+        assert_eq!(classify(&src, DetectPolicy::default()), TierId::X86V3);
+        assert_eq!(classify(&src, auto), TierId::X86V4);
+        src.entries.entry((1, 0)).or_default().ecx |= 1 << 31;
+        assert!(!uarch_detect::quirks::prefer_wide(&src));
+        assert_eq!(classify(&src, auto), TierId::X86V3);
+        assert_eq!(classify(&src, wide), TierId::X86V4);
+    }
+    let mut unknown = intel_v4();
+    for vendor in [b"GenuineIntel", b"UnknownCPU!!"] {
+        identify(&mut unknown, vendor, 0x0009_06e0);
+        assert!(!uarch_detect::quirks::prefer_wide(&unknown));
+        assert!(!uarch_detect::quirks::avoid_wide(&unknown));
+        assert_eq!(classify(&unknown, auto), TierId::X86V3);
+        assert_eq!(classify(&unknown, wide), TierId::X86V4);
     }
 }

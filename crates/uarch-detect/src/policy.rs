@@ -1,5 +1,8 @@
 //! Detection choices for execution-domain and instruction-cost evidence.
 //!
+//! Wide execution requires V4 support across the execution domain.
+//! [`WidePolicy::Auto`] also requires a known preference on every CPU.
+//!
 //! # Deployment & Thread Pinning
 //! Pin production worker threads to one CPU before [`crate::detect`] to avoid
 //! needing read access to Linux `/dev/cpu/N/cpuid` across a multi-CPU mask.
@@ -16,8 +19,12 @@ use uarch_tiers::TierId;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WidePolicy {
+    /// Limit dispatch to 256-bit vectors.
     #[default]
     Max256,
+    /// Prefer 512-bit vectors only on recognized native CPUs.
+    Auto,
+    /// Permit 512-bit vectors except on known downclocking models.
     Allow512,
 }
 
@@ -60,7 +67,12 @@ pub fn classify<S: CpuidSource>(src: &S, policy: DetectPolicy) -> TierId {
     if slow {
         return TierId::X86V3SlowPdep;
     }
-    if policy.wide == WidePolicy::Allow512 && !quirks::avoid_wide(src) && cpuid::v4_supported(src) {
+    let wide = match policy.wide {
+        WidePolicy::Max256 => false,
+        WidePolicy::Auto => quirks::prefer_wide(src),
+        WidePolicy::Allow512 => true,
+    };
+    if wide && !quirks::avoid_wide(src) && cpuid::v4_supported(src) {
         TierId::X86V4
     } else {
         TierId::X86V3
