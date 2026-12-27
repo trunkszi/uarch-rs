@@ -1,0 +1,5 @@
+error: arch type cannot occur in generic bounds, defaults or where predicates
+ --> tests/ui/fail/multiversion_where.rs:4:53
+  |
+4 | fn bad<A: Arch, T>(arch: A, value: T) where T: From<A> {}
+  |                                                     ^

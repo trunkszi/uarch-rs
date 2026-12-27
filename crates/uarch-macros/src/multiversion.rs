@@ -1,4 +1,4 @@
-use proc_macro2::TokenStream;
+use proc_macro2::{TokenStream, TokenTree};
 use quote::{format_ident, quote};
 use syn::{
     Attribute, FnArg, GenericParam, Ident, ItemFn, Pat, Path, ReturnType, Token, Type,
@@ -7,11 +7,13 @@ use syn::{
 };
 
 use crate::paths::Options;
+use uarch_tiers::TierId;
 
 struct TypeCheck<'a> {
     arch: &'a Ident,
     indirect: usize,
     error: Option<syn::Error>,
+    in_generics: bool,
 }
 
 impl<'ast> Visit<'ast> for TypeCheck<'_> {
@@ -24,10 +26,35 @@ impl<'ast> Visit<'ast> for TypeCheck<'_> {
         {
             self.error = Some(syn::Error::new_spanned(
                 path,
-                "arch type cannot occur in other parameters or the return type",
+                if self.in_generics {
+                    "arch type cannot occur in generic bounds, defaults or where predicates"
+                } else {
+                    "arch type cannot occur in other parameters or the return type"
+                },
             ));
         }
         visit::visit_path(self, path);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        // Signature macros expand after dispatch generation. Their arguments
+        // cannot depend on the type parameter removed from the clones.
+        let mut pending = vec![mac.tokens.clone()];
+        while let Some(tokens) = pending.pop() {
+            for token in tokens {
+                match token {
+                    TokenTree::Group(group) => pending.push(group.stream()),
+                    TokenTree::Ident(id) if id == *self.arch => {
+                        self.error = Some(syn::Error::new(
+                            id.span(),
+                            "arch type cannot occur inside a signature macro",
+                        ));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     fn visit_type(&mut self, ty: &'ast Type) {
@@ -37,7 +64,8 @@ impl<'ast> Visit<'ast> for TypeCheck<'_> {
                 "impl Trait is outside the multiversion signature subset",
             ));
         }
-        if self.indirect == 0
+        if !self.in_generics
+            && self.indirect == 0
             && let Type::Path(path) = ty
         {
             for segment in &path.path.segments {
@@ -87,6 +115,49 @@ fn forbidden_attribute(attr: &Attribute) -> bool {
     false
 }
 
+fn arch_bound(bound: &TypeParamBound) -> bool {
+    matches!(bound, TypeParamBound::Trait(t)
+        if t.path.segments.last().is_some_and(|s| s.ident == "Arch"))
+}
+
+fn arch_parameter(signature: &syn::Signature) -> syn::Result<Ident> {
+    let mut arch = None;
+    for parameter in signature.generics.type_params() {
+        if !parameter.bounds.iter().any(arch_bound) {
+            continue;
+        }
+        if arch.is_some()
+            || parameter.default.is_some()
+            || parameter.bounds.len() != 1
+            || !matches!(parameter.bounds.first(), Some(TypeParamBound::Trait(t))
+                if matches!(t.modifier, syn::TraitBoundModifier::None)
+                    && t.lifetimes.is_none()
+                    && t.path.segments.last().is_some_and(|s| s.arguments.is_empty()))
+        {
+            return Err(syn::Error::new_spanned(
+                parameter,
+                "expected a single type parameter A: Arch",
+            ));
+        }
+        arch = Some(parameter.ident.clone());
+    }
+    if let Some(clause) = &signature.generics.where_clause {
+        for predicate in &clause.predicates {
+            if let WherePredicate::Type(ty) = predicate
+                && ty.bounds.iter().any(arch_bound)
+            {
+                return Err(syn::Error::new_spanned(
+                    predicate,
+                    "bind Arch only on the single architecture parameter",
+                ));
+            }
+        }
+    }
+    arch.ok_or_else(|| {
+        syn::Error::new_spanned(signature, "expected a single type parameter A: Arch")
+    })
+}
+
 fn validate(item: &ItemFn) -> syn::Result<Ident> {
     let signature = &item.sig;
     if signature.asyncness.is_some()
@@ -107,50 +178,25 @@ fn validate(item: &ItemFn) -> syn::Result<Ident> {
             ));
         }
     }
-    let mut arch = None;
-    for parameter in &signature.generics.params {
-        match parameter {
-            GenericParam::Lifetime(_) => {}
-            GenericParam::Type(parameter) if arch.is_none() && parameter.default.is_none() => {
-                if parameter.bounds.len() != 1 || !parameter.bounds.iter().any(|bound| {
-                    matches!(bound, TypeParamBound::Trait(bound)
-                        if matches!(bound.modifier, syn::TraitBoundModifier::None)
-                        && bound.lifetimes.is_none()
-                        && bound.path.segments.last().is_some_and(|segment| segment.ident == "Arch" && segment.arguments.is_empty()))
-                }) {
-                    return Err(syn::Error::new_spanned(parameter, "expected a single type parameter A: Arch"));
-                }
-                arch = Some(parameter.ident.clone());
-            }
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    parameter,
-                    "only one Arch type parameter and explicit lifetimes are supported",
-                ));
-            }
-        }
-    }
-    let arch = arch.ok_or_else(|| {
-        syn::Error::new_spanned(signature, "expected a single type parameter A: Arch")
-    })?;
-    if let Some(clause) = &signature.generics.where_clause {
-        for predicate in &clause.predicates {
-            if !matches!(predicate, WherePredicate::Lifetime(_)) {
-                return Err(syn::Error::new_spanned(
-                    predicate,
-                    "only lifetime where-predicates are supported",
-                ));
-            }
-        }
-    }
+    let arch = arch_parameter(signature)?;
     let mut inputs = signature.inputs.iter();
+    if let Some(receiver) = signature.receiver() {
+        if receiver.colon_token.is_some() || !receiver.attrs.is_empty() {
+            return Err(syn::Error::new_spanned(
+                receiver,
+                "expected self, mut self, &self or &mut self",
+            ));
+        }
+        inputs.next();
+    }
     let Some(FnArg::Typed(first)) = inputs.next() else {
         return Err(syn::Error::new_spanned(
             signature,
-            "first parameter must be arch: A on a free function",
+            "expected arch: A before ordinary arguments",
         ));
     };
-    if !matches!(&*first.pat, Pat::Ident(pat) if pat.ident == "arch" && pat.by_ref.is_none() && pat.subpat.is_none())
+    if !first.attrs.is_empty()
+        || !matches!(&*first.pat, Pat::Ident(pat) if pat.ident == "arch" && pat.by_ref.is_none() && pat.subpat.is_none())
         || !matches!(&*first.ty, Type::Path(ty) if ty.qself.is_none() && ty.path.is_ident(&arch))
     {
         return Err(syn::Error::new_spanned(
@@ -162,12 +208,15 @@ fn validate(item: &ItemFn) -> syn::Result<Ident> {
         arch: &arch,
         indirect: 0,
         error: None,
+        in_generics: true,
     };
+    check.visit_generics(&signature.generics);
+    check.in_generics = false;
     for input in inputs {
         let FnArg::Typed(input) = input else {
             return Err(syn::Error::new_spanned(
                 input,
-                "multiversion supports free functions only",
+                "receiver must precede arch: A",
             ));
         };
         if !input.attrs.is_empty() {
@@ -187,10 +236,21 @@ fn validate(item: &ItemFn) -> syn::Result<Ident> {
     Ok(arch)
 }
 
+fn baseline(target: &str, features: &[&str]) -> TokenStream {
+    quote!(all(target_arch = #target, #(target_feature = #features),*))
+}
+
 pub(crate) fn expand(options: Options, mut item: ItemFn) -> syn::Result<TokenStream> {
-    options.validate(None, false)?;
+    options.validate(Some("prune"), false)?;
+    let prune = options.mode.is_some();
     let arch = validate(&item)?;
     let root = &options.root;
+    // Rust function generics accept no defaults. Keep the const parameter
+    // itself so explicit arguments and inference work on both signatures.
+    for param in item.sig.generics.const_params_mut() {
+        param.eq_token = None;
+        param.default = None;
+    }
     let original = item.clone();
     let name = &original.sig.ident;
     let cfg = original
@@ -198,51 +258,88 @@ pub(crate) fn expand(options: Options, mut item: ItemFn) -> syn::Result<TokenStr
         .iter()
         .filter(|a| a.path().is_ident("cfg"))
         .collect::<Vec<_>>();
-    let mut args = Vec::new();
+    let method = item.sig.receiver().is_some();
+    let arch_index = usize::from(method);
+    let mut forwarded = Vec::new();
     for (index, input) in item.sig.inputs.iter_mut().enumerate() {
-        if let FnArg::Typed(input) = input {
-            let ident = if index == 0 {
-                format_ident!("arch")
-            } else {
-                format_ident!("__uarch_arg_{index}")
-            };
-            *input.pat = parse_quote!(#ident);
-            args.push(ident);
+        match input {
+            FnArg::Receiver(receiver) if receiver.reference.is_none() => receiver.mutability = None,
+            FnArg::Typed(input) if index == arch_index => *input.pat = parse_quote!(arch),
+            FnArg::Typed(input) => {
+                let id = format_ident!("__uarch_arg_{index}");
+                *input.pat = parse_quote!(#id);
+                forwarded.push(id);
+            }
+            FnArg::Receiver(_) => {}
         }
     }
-    let forwarded = args.iter().skip(1).collect::<Vec<_>>();
-    let tiers = [
-        ("Scalar", "scalar", None, None),
-        (
-            "X86V3",
-            "x86_v3",
-            Some("x86_64"),
-            Some(uarch_tiers::X86_V3_FEATURES),
-        ),
-        (
-            "X86V3SlowPdep",
-            "x86_v3_slow_pdep",
-            Some("x86_64"),
-            Some(uarch_tiers::X86_V3_FEATURES),
-        ),
-        (
-            "X86V4",
-            "x86_v4",
-            Some("x86_64"),
-            Some(uarch_tiers::X86_V4_FEATURES),
-        ),
-        (
-            "Aarch64Neon",
-            "aarch64_neon",
-            Some("aarch64"),
-            Some(uarch_tiers::AARCH64_NEON_FEATURES),
-        ),
-    ];
+    let generics = original
+        .sig
+        .generics
+        .params
+        .iter()
+        .filter_map(|param| match param {
+            GenericParam::Type(t) if t.ident != arch => Some(&t.ident),
+            GenericParam::Const(c) => Some(&c.ident),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    // Late-bound lifetimes cannot be supplied explicitly. Infer all lifetimes.
+    let turbofish = (!generics.is_empty()).then(|| quote!(::<#(#generics),*>));
+    let qualifier = method.then(|| quote!(Self::));
+    let receiver = method.then(|| quote!(self,));
+    let v3 = baseline("x86_64", uarch_tiers::X86_V3_FEATURE_LIST);
+    let v4 = baseline("x86_64", uarch_tiers::X86_V4_FEATURE_LIST);
+    let neon = baseline("aarch64", uarch_tiers::AARCH64_NEON_FEATURE_LIST);
+    let tier = quote!(#root::__private::TierId);
     let mut clones = TokenStream::new();
     let mut arms = TokenStream::new();
-    for (variant, suffix, target, features) in tiers {
+    for id in TierId::ALL {
+        let target = id.target_arch();
+        let features = (!id.features().is_empty()).then_some(id.features());
+        let mut clone_cfg = target.map(|target| quote!(#[cfg(target_arch = #target)]));
+        let mut promotion = None;
+        let variant = match id {
+            TierId::Scalar => {
+                if prune {
+                    clone_cfg = Some(quote!(#[cfg(not(any(#v3, #neon)))]));
+                }
+                "Scalar"
+            }
+            TierId::X86V3 | TierId::X86V3SlowPdep => {
+                if prune {
+                    clone_cfg = Some(quote!(#[cfg(all(target_arch = "x86_64", not(#v4)))]));
+                }
+                if id == TierId::X86V3 {
+                    if prune {
+                        promotion = Some((
+                            quote!(all(#v3, not(#v4))),
+                            quote!(#tier::Scalar | #tier::X86V3),
+                        ));
+                    }
+                    "X86V3"
+                } else {
+                    "X86V3SlowPdep"
+                }
+            }
+            TierId::X86V4 => {
+                if prune {
+                    promotion = Some((
+                        v4.clone(),
+                        quote!(#tier::Scalar | #tier::X86V3 | #tier::X86V3SlowPdep | #tier::X86V4),
+                    ));
+                }
+                "X86V4"
+            }
+            TierId::Aarch64Neon => {
+                if prune {
+                    promotion = Some((neon.clone(), quote!(#tier::Scalar | #tier::Aarch64Neon)));
+                }
+                "Aarch64Neon"
+            }
+        };
         let variant = Ident::new(variant, name.span());
-        let clone_name = format_ident!("__uarch_{name}_{suffix}");
+        let clone_name = format_ident!("__uarch_{name}_{}", id.as_str());
         let concrete: Path = parse_quote!(#root::__private::#variant);
         let mut clone = original.clone();
         clone.vis = syn::Visibility::Inherited;
@@ -259,13 +356,13 @@ pub(crate) fn expand(options: Options, mut item: ItemFn) -> syn::Result<TokenStr
             .generics
             .params
             .into_iter()
-            .filter(|p| matches!(p, GenericParam::Lifetime(_)))
+            .filter(|p| !matches!(p, GenericParam::Type(t) if t.ident == arch))
             .collect();
         if clone.sig.generics.params.is_empty() {
             clone.sig.generics.lt_token = None;
             clone.sig.generics.gt_token = None;
         }
-        if let Some(FnArg::Typed(first)) = clone.sig.inputs.first_mut() {
+        if let Some(FnArg::Typed(first)) = clone.sig.inputs.iter_mut().nth(arch_index) {
             *first.ty = parse_quote!(#concrete);
         }
         // A local alias also resolves references inside opaque macro bodies,
@@ -274,23 +371,30 @@ pub(crate) fn expand(options: Options, mut item: ItemFn) -> syn::Result<TokenStr
             .block
             .stmts
             .insert(0, parse_quote!(#[allow(dead_code)] type #arch = #concrete;));
-        let target_cfg = target.map(|target| quote!(#[cfg(target_arch = #target)]));
         let feature = features.map(|features| quote!(#[target_feature(enable = #features)]));
-        // SAFETY: The sealed Arch::TIER match establishes the concrete token's
-        // capability contract, including the CPU execution domain, before calls.
+        // Apply the same target restriction to the definition and its dispatch arm.
         clones.extend(quote! {
-            #target_cfg
+            #clone_cfg
             #feature
             #[inline]
             #[allow(clippy::undocumented_unsafe_blocks, reason = "generated token dispatch preserves the sealed Arch capability proof")]
             #clone
         });
+        let call = quote!(#qualifier #clone_name #turbofish);
+        // SAFETY: A full compilation baseline authorizes the stronger token.
+        // Retagging only applies to tokens of exactly the same tier.
+        let ordinary = promotion.map(|(gate, pattern)| {
+            arms.extend(quote! {
+                #[cfg(#gate)]
+                #pattern=>unsafe { #call(#receiver #concrete::new_unchecked(), #(#forwarded),*) },
+            });
+            quote!(#[cfg(not(#gate))])
+        });
         arms.extend(quote! {
-            #target_cfg
-            #root::__private::TierId::#variant => {
-                unsafe {
-                    #clone_name(#root::__private::retag_unchecked::<#arch, #concrete>(arch), #(#forwarded),*)
-                }
+            #clone_cfg
+            #ordinary
+            #tier::#variant => unsafe {
+                #call(#receiver #root::__private::retag_unchecked::<#arch, #concrete>(arch), #(#forwarded),*)
             },
         });
         if let Some(target) = target {
@@ -301,12 +405,13 @@ pub(crate) fn expand(options: Options, mut item: ItemFn) -> syn::Result<TokenStr
         }
     }
     *item.block = parse_quote!({
+        let _ = arch;
         match <#arch as #root::__private::Arch>::TIER { #arms }
     });
     Ok(quote! {
         #(#cfg)*
         #[inline(always)]
-        #[allow(clippy::undocumented_unsafe_blocks, reason = "sealed Arch::TIER proves that retag and target-feature calls are supported")]
+        #[allow(clippy::undocumented_unsafe_blocks, reason = "the sealed token or the compilation baseline proves the target features")]
         #item
         #clones
     })

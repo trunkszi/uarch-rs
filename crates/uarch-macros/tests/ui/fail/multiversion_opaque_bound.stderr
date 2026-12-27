@@ -1,0 +1,5 @@
+error: arch type cannot occur inside a signature macro
+ --> tests/ui/fail/multiversion_opaque_bound.rs:6:29
+  |
+6 |     T: From<wrapped!(Option<A>)>,
+  |                             ^

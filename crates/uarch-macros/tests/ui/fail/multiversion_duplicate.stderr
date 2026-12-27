@@ -1,0 +1,5 @@
+error: duplicate macro option
+ --> tests/ui/fail/multiversion_duplicate.rs:3:23
+  |
+3 | #[multiversion(prune, prune)]
+  |                       ^^^^^
