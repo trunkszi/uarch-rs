@@ -45,10 +45,10 @@ impl Predicate {
         core::hint::select_unpredictable(self.as_bool(), if_true, if_false)
     }
 
-    /// Register conditional move for sealed machine words.
+    /// Select between sealed machine words using an unpredictable predicate.
     ///
-    /// Both arms are evaluated. This does not make the surrounding code
-    /// constant-time, and it does not guard a later arm against faults.
+    /// The compiler chooses the instruction sequence. Both arms are evaluated.
+    /// Selection neither guarantees constant time nor guards either arm against faults.
     #[inline(always)]
     pub fn select_register<T: super::RegisterSelectable>(self, if_true: T, if_false: T) -> T {
         T::select_register(self, if_true, if_false)

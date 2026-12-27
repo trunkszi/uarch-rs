@@ -239,6 +239,19 @@ pub const GATES: &[Gate] = &[
         }),
     },
     Gate {
+        symbol: "flow_select_register_cmp_u64",
+        target_arch: "x86_64",
+        deny: &[Instruction::Jcc, Instruction::Call],
+        require: &[],
+        max_instructions: Some(4),
+        abi: AbiRule::Unchecked,
+        section: None,
+        mca: Some(McaBound {
+            cpu: "znver4",
+            max_block_reciprocal_throughput: 0.8,
+        }),
+    },
+    Gate {
         symbol: "x86_v3_slow_pdep_scatter",
         target_arch: "x86_64",
         deny: &[Instruction::Pext, Instruction::Pdep],
