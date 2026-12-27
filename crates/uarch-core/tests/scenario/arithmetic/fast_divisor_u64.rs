@@ -3,11 +3,21 @@ use core::num::NonZeroU64;
 use uarch_core::arithmetic::FastDivisorU32;
 use uarch_core::arithmetic::FastDivisorU64;
 
-fn nz(value: u64) -> NonZeroU64 {
+const fn nz(value: u64) -> NonZeroU64 {
     match NonZeroU64::new(value) {
         Some(nz) => nz,
         None => panic!("non-zero"),
     }
+}
+
+fn check_branchless(fast: &FastDivisorU64, n: u64) {
+    let d = fast.divisor().get();
+    let (q, r) = fast.div_rem_branchless(n);
+    assert_eq!((q, r), (n / d, n % d), "d={d} n={n}");
+    assert_eq!(fast.div_branchless(n), n / d);
+    assert_eq!(fast.rem_branchless(n), n % d);
+    assert!(r < d);
+    assert_eq!(u128::from(q) * u128::from(d) + u128::from(r), u128::from(n));
 }
 
 fn check_div(d: u64, n: u64) {
@@ -17,6 +27,7 @@ fn check_div(d: u64, n: u64) {
     assert_eq!(q, n / d, "div d={d} n={n}");
     assert_eq!(r, n % d, "rem d={d} n={n}");
     assert_eq!(fast.div_rem(n), (n / d, n % d));
+    check_branchless(&fast, n);
     assert!(r < d);
     let rebuilt = (q as u128) * (d as u128) + (r as u128);
     assert_eq!(rebuilt, n as u128);
@@ -47,7 +58,7 @@ fn edges_match_hardware() {
         u64::MAX - 1,
         u64::MAX,
     ];
-    for d in divisors {
+    for d in divisors.into_iter().chain((0..64).map(|k| 1u64 << k)) {
         for n in [
             0,
             1,
@@ -187,5 +198,33 @@ fn power_tag_matches_divisor() {
     for _ in 0..4096 {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
         check(state | 1);
+    }
+}
+
+#[test]
+fn mixed_table_matches_hardware() {
+    // For 9 and 3 respectively, doubling the remainder misses and reaches
+    // the divisor. Seven requires the add correction.
+    let table =
+        [1, 9, 7, 3, 1 << 63, u64::MAX, 5, u64::MAX - 1].map(|d| FastDivisorU64::new(nz(d)));
+    let mut state = 0xa632_2cc9_f81b_57e1_u64;
+    for _ in 0..4096 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        check_branchless(&table[(state >> 61) as usize], state.rotate_left(21));
+    }
+}
+
+#[test]
+fn branchless_results_are_const() {
+    const {
+        let mut d = 1;
+        while d <= 10 {
+            let fast = FastDivisorU64::new(nz(d));
+            let (q, r) = fast.div_rem_branchless(u64::MAX);
+            assert!(q == u64::MAX / d && r == u64::MAX % d);
+            assert!(fast.div_branchless(u64::MAX) == q);
+            assert!(fast.rem_branchless(u64::MAX) == r);
+            d += 1;
+        }
     }
 }

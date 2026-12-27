@@ -7,6 +7,10 @@ fn remainder_probes_match_hardware() {
         let divisor =
             uarch_probes::gate::FastDivisorU64::new(NonZeroU64::new(d).unwrap_or(NonZeroU64::MIN));
         for n in [0, 1, d - 1, d, d.wrapping_add(1), u64::MAX] {
+            assert_eq!(
+                uarch_probes::arithmetic::fast_divisor_u64_div_branchless(divisor, n),
+                n / d
+            );
             assert_eq!(uarch_probes::fast_divisor_u64_rem(divisor, n), n % d);
             assert_eq!(
                 uarch_probes::fast_divisor_u64_pow2_rem(divisor, n),

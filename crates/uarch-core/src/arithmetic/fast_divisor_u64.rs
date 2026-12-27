@@ -1,4 +1,4 @@
-//! Unsigned 64-bit division by an invariant divisor.
+//! Unsigned 64-bit division by a precomputed divisor.
 //!
 //! `d = 1` is the power-of-two shift path. The generator never evaluates
 //! `u64::MAX / d + 1`, which overflows when `d` is 1.
@@ -7,10 +7,14 @@ use core::num::NonZeroU64;
 
 const ADD_MARKER: u64 = 0x40;
 const SHIFT_MASK: u64 = 0x3F;
+const NON_POW2_BIT: u64 = 0x80;
+const DOUBLE_MAGIC_BIT: u64 = 0x100;
+const SUB_ONE_BIT: u64 = 0x200;
 
 /// Precomputed unsigned division by a non-zero `u64` divisor.
 ///
-/// The hot path is a high multiply plus shifts. It does not execute `div`.
+/// Prefer [`Self::div`] for a loop-invariant divisor and [`Self::div_branchless`]
+/// when a lookup table mixes divisors with different correction paths.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FastDivisorU64 {
@@ -58,15 +62,19 @@ impl FastDivisorU64 {
         let rem = (numerator % den) as u64;
         let mut proposed_m = proposed as u64;
         let e = d - rem;
+        let twice_rem = rem.wrapping_add(rem);
+        let carry = twice_rem >= d || twice_rem < rem;
         let more = if e < (1u64 << floor_log_2_d) {
-            floor_log_2_d as u64
+            // Doubling the rounded multiplier overshoots by one unless
+            // doubling the original remainder carries into the quotient.
+            let sub = if carry { 0 } else { SUB_ONE_BIT };
+            (floor_log_2_d as u64) | NON_POW2_BIT | DOUBLE_MAGIC_BIT | sub
         } else {
             proposed_m = proposed_m.wrapping_add(proposed_m);
-            let twice_rem = rem.wrapping_add(rem);
-            if twice_rem >= d || twice_rem < rem {
+            if carry {
                 proposed_m = proposed_m.wrapping_add(1);
             }
-            (floor_log_2_d as u64) | ADD_MARKER
+            (floor_log_2_d as u64) | ADD_MARKER | NON_POW2_BIT
         };
         Self {
             divisor,
@@ -127,6 +135,37 @@ impl FastDivisorU64 {
         let product = q.wrapping_mul(self.divisor.get());
         (q, n.wrapping_sub(product))
     }
+
+    /// Compute the quotient without branching on the divisor class.
+    #[inline(always)]
+    pub const fn div_branchless(self, n: u64) -> u64 {
+        let dbl = (self.more >> 8) & 1;
+        let sub = (self.more >> 9) & 1;
+        let multiplier = self.magic.wrapping_shl(dbl as u32).wrapping_sub(sub);
+        // Powers of two have a zero multiplier and skip the halving shift,
+        // leaving only the final shift, including a shift of zero for one.
+        let s1 = ((self.more >> 7) & 1) as u32;
+        let s2 = (self.more & SHIFT_MASK) as u32;
+        let q = multiply_high_u64(n, multiplier);
+        n.wrapping_sub(q)
+            .wrapping_shr(s1)
+            .wrapping_add(q)
+            .wrapping_shr(s2)
+    }
+
+    /// Compute the remainder without branching on the divisor class.
+    #[inline(always)]
+    pub const fn rem_branchless(self, n: u64) -> u64 {
+        self.div_rem_branchless(n).1
+    }
+
+    /// Compute both results from one branchless quotient.
+    #[inline(always)]
+    pub const fn div_rem_branchless(self, n: u64) -> (u64, u64) {
+        let q = self.div_branchless(n);
+        (q, n.wrapping_sub(q.wrapping_mul(self.divisor.get())))
+    }
+
     /// Whether the dividend has zero remainder.
     #[inline(always)]
     pub const fn is_multiple_of(self, dividend: u64) -> bool {
