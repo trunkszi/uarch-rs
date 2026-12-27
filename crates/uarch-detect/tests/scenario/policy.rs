@@ -57,3 +57,34 @@ fn domain_keeps_slowest_pdep_cost() {
         TierId::X86V3SlowPdep
     );
 }
+
+#[test]
+fn auto_intersects_preferences_and_capabilities() {
+    assert_eq!(WidePolicy::default(), WidePolicy::Max256);
+    let auto = DetectPolicy {
+        wide: WidePolicy::Auto,
+        ..DetectPolicy::default()
+    };
+    let mut native = intel_v4();
+    native.entries.entry((1, 0)).or_default().eax = 0x0008_06f0;
+    assert_eq!(
+        classify_domain(&[native.clone(), native.clone()], auto),
+        TierId::X86V4
+    );
+    let mut no_zmm = native.clone();
+    no_zmm.xcr0 = Some(6);
+    let mut no_avx512 = native.clone();
+    no_avx512.entries.entry((7, 0)).or_default().ebx &= !(1 << 16);
+    for other in [intel_v4(), no_zmm, no_avx512] {
+        assert_eq!(
+            classify_domain(&[other.clone(), native.clone()], auto),
+            TierId::X86V3
+        );
+        assert_eq!(
+            classify_domain(&[native.clone(), other], auto),
+            TierId::X86V3
+        );
+    }
+    native.entries.entry((1, 0)).or_default().ecx |= 1 << 31;
+    assert_eq!(classify_domain(&[native], auto), TierId::X86V3SlowPdep);
+}
