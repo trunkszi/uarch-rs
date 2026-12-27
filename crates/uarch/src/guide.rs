@@ -52,8 +52,10 @@
 //! The frontend fetched the wrong path. See [Predication](#predication).
 //!
 //! - Data-dependent branches near 50/50 use [`predicate`](crate::flow::predicate) and
-//!   `select` / `select_register`. `select` is `core::hint::select_unpredictable`:
-//!   a compiler hint, not a promise of `cmov` / `csel`.
+//!   `select` or its machine-word counterpart `select_register`. Each evaluates
+//!   both arms and uses `core::hint::select_unpredictable`. The compiler can
+//!   reuse comparison flags, fold constants, or eliminate an unused result.
+//!   Generated instructions such as `cmov` and `csel` depend on the target.
 //! - Branches that are taken or not-taken well above 99% stay as `if`.
 //!   Put [`cold_path`](crate::cold_path) on the rare arm, or mark the rare
 //!   function with `#[cold_sink]` (`#[cold] #[inline(never)]`).
@@ -66,9 +68,11 @@
 //!
 //! - Keep independent accumulators. [`reduce_lanes`](crate::flow::reduce_lanes)
 //!   starts each lane at the monoid identity and folds `init` once at the end.
-//! - Integer division of a runtime divisor is a long port occupancy.
-//!   [`FastDivisorU64`](crate::arithmetic::FastDivisorU64) and
-//!   [`FastDivisorU32`](crate::arithmetic::FastDivisorU32) replace it with a multiply.
+//! - Precompute a [`FastDivisorU64`](crate::arithmetic::FastDivisorU64) or
+//!   [`FastDivisorU32`](crate::arithmetic::FastDivisorU32) outside the loop.
+//!   Use `div`, `rem`, or `div_rem` for a fixed divisor. When table lookups
+//!   mix divisor classes, `FastDivisorU64::div_branchless`, `rem_branchless`,
+//!   and `div_rem_branchless` avoid branching on the divisor class.
 //! - [`PowerOfTwo`](crate::arithmetic::PowerOfTwo) is an `and` with a compile-time mask.
 //! - `wrapping_add_top_field` is only for a field whose high bit is 63, so the add cannot
 //!   carry into a neighbor. Any other field uses `wrapping_add_field`.
@@ -79,10 +83,15 @@
 //!
 //! - Mark the hot body `#[hot_inline]` (`#[inline(always)]`) and keep cold
 //!   failure paths in `#[cold_sink]` so they land in `.text.unlikely.*`.
-//! - `#[multiversion]` clones one generic `arch: A` body per tier and stamps
-//!   target `#[cfg(target_arch = "...")]` plus `#[target_feature]`. Do not
-//!   add a second `#[inline(always)]` on those clones, and do not hand-write
-//!   `#[target_feature]` on production functions.
+//! - `#[multiversion]` specializes free functions and inherent methods.
+//!   Put `arch: A` first after any receiver, with `A: Arch`. Lifetimes,
+//!   other type and const parameters, and `where` bounds are forwarded.
+//!   The macro supplies target attributes. Avoid adding `#[target_feature]`
+//!   or forcing `#[inline(always)]` on the clones.
+//! - `#[multiversion(prune)]` omits clones below the compile-time baseline.
+//!   A scalar token can then run a more specialized body. A V3 baseline
+//!   retains `X86V3SlowPdep`, while V4 uses one x86 clone. A NEON baseline
+//!   on AArch64 omits the scalar clone.
 //! - Issue one `Tier::dispatch` at the edge of the loop. Do not pay a
 //!   function-pointer or `dyn` dispatch per record.
 //! - Pack hot flag tests into bits `0..=30` so x86 can encode the mask as
@@ -129,7 +138,7 @@
 //! let mixed = [true, false, true, true];
 //! let mut acc = 0u64;
 //! for (i, flag) in mixed.iter().enumerate() {
-//!     let arm = predicate(*flag).select(i as u64, 0);
+//!     let arm = predicate(*flag).select_register(i as u64, 0);
 //!     acc = acc.wrapping_add(arm);
 //! }
 //! assert_eq!(acc, 5);
@@ -288,8 +297,8 @@
 //! # What this crate does not do
 //!
 //! The facade re-exports. It does not probe CPUs, invent tokens, or run a
-//! runtime. `crate::detect` observes the host and is the only safe mint
-//! for arch tokens. `classify` returns a [`TierId`](crate::tiers::TierId)
+//! runtime. With the `detect` feature, `uarch::detect` checks host support
+//! before issuing specialized arch tokens. `classify` returns a [`TierId`](crate::tiers::TierId)
 //! and cannot be turned into a token.
 //!
 //! Build the hot path so a later `cargo xtask asm-check` / `mca-gate` can
@@ -298,29 +307,38 @@
 //!
 //! # Execution-domain setup
 //!
-//! Pin each worker thread before calling `uarch::detect::detect(...)`.
-//! `taskset -c 2 program` pins a process at launch; `sched_setaffinity` can
-//! pin an individual worker thread before it obtains an execution capability.
-//! Keep the allowed CPU set unchanged for the lifetime of that capability.
-//! An unpinned multi-CPU affinity mask without access to `/dev/cpu/N/cpuid`
-//! cannot establish a complete execution-domain snapshot. `CommonSubset`
-//! conservatively returns `Scalar`; `RequireHomogeneous` returns an error.
-//! Hypervisors make PEXT/PDEP cost unknown. For an otherwise v3-capable domain,
-//! `UnknownPdep::Conservative` selects `X86V3SlowPdep`.
+//! Configure affinity before detection and keep every thread using a token
+//! in its audited domain. Detection leaves affinity unchanged. A singleton
+//! Linux x86_64 mask allows direct CPUID and XGETBV checks. For multiple
+//! CPUs the detector first tries `/dev/cpu/N/cpuid`. If a snapshot is missing,
+//! it cross-checks trusted `/proc/cpuinfo` records against local CPUID and XCR0.
+//! A successful cross-check yields `DomainEvidence::ProcCpuinfoCrossChecked`.
+//! Without verified evidence, `CommonSubset` returns Scalar with
+//! `DomainEvidence::UnverifiedFallback` and `RequireHomogeneous` fails.
+//! A verified Scalar result keeps `degraded_to_scalar` false.
+//!
+//! The default `WidePolicy::Max256` caps x86 vector width at 256 bits.
+//! `WidePolicy::Auto` requires V4 support and a recognized native preference
+//! across all CPUs. Hypervisors make PEXT/PDEP cost unknown. For an otherwise
+//! V3-capable guest, `UnknownPdep::Conservative` selects `X86V3SlowPdep`.
+//! On Linux AArch64, `uarch::detect::hwcap::sve_supported` and
+//! `uarch::detect::hwcap::sve2_supported` report process capabilities.
+//! Dispatch still uses NEON or Scalar.
 //!
 //! ```
 //! #[cfg(feature = "detect")]
 //! {
-//! use uarch::detect::{DetectPolicy, ExecutionDomainPolicy, UnknownPdep};
-//! let policy = DetectPolicy {
-//!     domain: ExecutionDomainPolicy::CommonSubset,
-//!     unknown_pdep: UnknownPdep::Conservative,
+//! use uarch::prelude::*;
+//! let outcome: DetectOutcome = detect_with_evidence(DetectPolicy {
+//!     wide: WidePolicy::Auto,
 //!     ..DetectPolicy::default()
-//! };
-//! // Affinity is configured by the caller before capability issuance.
-//! let capability = uarch::detect::detect(policy);
-//! assert!(capability.is_ok());
+//! })?;
+//! if outcome.evidence == DomainEvidence::UnverifiedFallback {
+//!     assert_eq!(outcome.tier.id(), TierId::Scalar);
+//!     assert!(outcome.degraded_to_scalar);
 //! }
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
 //! Construct `BitFlag` and `BitField` descriptors exclusively through

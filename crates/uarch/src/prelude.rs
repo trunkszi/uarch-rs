@@ -1,8 +1,8 @@
 //! `use uarch::prelude::*;`
 //!
 //! Brings the day-to-day layout, bit-word, predication, and attribute-macro
-//! names into scope. Host detect stays behind `crate::detect` so a `no_std`
-//! build does not pull the probe.
+//! names into scope. The `detect` feature also exports host detection,
+//! policy, and execution-domain evidence.
 
 pub use crate::arch::{
     Aarch64Neon, Arch, PrefetchWrite, Scalar, Tier, X86V3, X86V3SlowPdep, X86V4,
@@ -21,7 +21,10 @@ pub use crate::{
 };
 
 #[cfg(feature = "detect")]
-pub use crate::detect::{DetectError, DetectPolicy, detect};
+pub use crate::detect::{
+    DetectError, DetectOutcome, DetectPolicy, DomainEvidence, WidePolicy, detect,
+    detect_with_evidence,
+};
 
 pub use crate::hash::{fnv1a64, fnv1a64_extend};
 pub use crate::text::FixedAscii;

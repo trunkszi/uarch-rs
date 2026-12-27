@@ -1,17 +1,13 @@
 # uarch-rs
 
-<div align="center">
-
 [![Rust](https://img.shields.io/badge/Rust-2024_Edition_(MSRV_1.95)-orange.svg)](https://www.rust-lang.org/)
 [![no_std](https://img.shields.io/badge/Core_%26_Arch-no__std-blue.svg)](crates/uarch-core)
 [![ISA](https://img.shields.io/badge/ISA-x86__64_%26_AArch64-green.svg)](crates/uarch-arch)
 [![Verification](https://img.shields.io/badge/Verification-LLVM_IR_%2F_ASM_%2F_MCA_%2F_Miri-purple.svg)](xtask)
 
-**把微架构意图变成可证明的 Rust 布局、显式数据流、经过审计的 ISA 分派和可实测的热循环改进。**
+把微架构意图变成可证明的 Rust 布局、显式数据流、经过审计的 ISA 分派和可实测的热循环改进。
 
 [English](README.md) | [简体中文](README.zh-CN.md)
-
-</div>
 
 ---
 
@@ -140,6 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let divisor = NonZeroU64::new(7).ok_or("zero divisor")?;
     let fast = FastDivisorU64::new(divisor);
     assert_eq!(fast.div_rem(100), (14, 2));
+    assert_eq!(fast.div_rem_branchless(100), (14, 2));
     assert_eq!(PowerOfTwo::<3>::wrap_usize(11), 3);
 
     let mut storage = [0u64; 8];
@@ -161,14 +158,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 `predicate(flag)`、`Predicate::new(flag)` 和 `Predicate::from(flag)` 构造相同的归一化谓词。
 
-`select_register` 两侧都会求值，因此不能用来保护非法访问。`get_masked` 可以有意将越界索引映射到哨兵；需要检查物理边界时使用 `get`。`reduce_lanes` 用 identity 初始化各通道，并且只合入一次 init。
+`select_register` 对机器字使用 `core::hint::select_unpredictable`，编译器可以复用比较标志或消除未使用的结果。具体指令由编译器决定。`select_register` 两侧都会求值，因此不能用来保护非法访问。`get_masked` 可以有意将越界索引映射到哨兵；需要检查物理边界时使用 `get`。`reduce_lanes` 用 identity 初始化各通道，并且只合入一次 init。
 
 ### 探测一次，在边界分派
 
 ```rust
 use uarch::{ArchVisitor, prelude::*};
 
-#[multiversion]
+#[multiversion(prune)]
 fn gather<A: Arch>(arch: A, value: u64, mask: u64) -> u64 {
     arch.bit_gather(value, mask)
 }
@@ -181,14 +178,26 @@ impl ArchVisitor for Gather {
     }
 }
 
-fn main() -> Result<(), uarch::detect::DetectError> {
-    let tier = uarch::detect::detect(DetectPolicy::default())?;
-    assert_eq!(tier.dispatch(Gather), 10);
+fn main() -> Result<(), DetectError> {
+    let outcome: DetectOutcome = detect_with_evidence(DetectPolicy {
+        wide: WidePolicy::Auto,
+        ..DetectPolicy::default()
+    })?;
+    if outcome.evidence == DomainEvidence::UnverifiedFallback {
+        assert!(outcome.degraded_to_scalar);
+    }
+    assert_eq!(outcome.tier.dispatch(Gather), 10);
     Ok(())
 }
 ```
 
-在探测前配置工作线程亲和性，并让所有接收 Token 的线程始终处于已审计 CPU 域内。Linux 多 CPU x86 审计需要读取 `/dev/cpu/N/cpuid` 的权限；缺少证据时默认策略返回 Scalar，`RequireHomogeneous` 则报错。探测器本身不修改亲和性。默认 `Max256` 避免自动选择 AVX-512，保守的未知成本策略也不会假定虚拟化环境中的 PEXT/PDEP 很快。
+`#[multiversion]` 支持自由函数和固有方法，可转发其他类型参数、生命周期、const 泛型与 `where` 约束。将 `arch: A` 放在接收者之后的首个参数位置，并声明 `A: Arch`。默认按传入的 Token 选择实现。`#[multiversion(prune)]` 省略低于编译目标基线的实现，因此传入 Scalar 也可能执行针对更高指令集优化的实现。V3 基线保留 `X86V3SlowPdep`，V4 基线只保留一个 x86 实现，AArch64 NEON 基线省略标量实现。
+
+在探测前配置工作线程亲和性，所有使用 Token 的线程都须留在已审计的 CPU 域内。探测器不修改亲和性。Linux x86_64 单 CPU 掩码可直接检查 CPUID 与 XGETBV。多 CPU 时先读取各核的 `/dev/cpu/N/cpuid`，若无法取得完整快照，再用本地 CPUID 与 XCR0 交叉校验可信的 `/proc/cpuinfo` 记录。交叉校验成功后返回 `DomainEvidence::ProcCpuinfoCrossChecked`。
+
+`detect_with_evidence` 返回的 `DetectOutcome` 以 `DomainEvidence` 标明证据来源。证据不足时，默认 `CommonSubset` 返回 Scalar 与 `UnverifiedFallback`，并置 `degraded_to_scalar` 为真。若已验证的共同档位为 Scalar，该字段为假。`RequireHomogeneous` 在证据不足或 ISA 不一致时返回错误。
+
+默认 `WidePolicy::Max256` 将 x86 向量宽度限制在 256 位。`WidePolicy::Auto` 要求所有 CPU 均支持 V4 且属于已知适合宽向量的原生型号。已知会降频的型号即使设置 `Allow512` 也不会选用 V4。虚拟化环境下，默认策略保守处理未知的 PEXT/PDEP 成本。Linux AArch64 上，`uarch::detect::hwcap::sve_supported` 和 `uarch::detect::hwcap::sve2_supported` 仅报告进程能力，分派仍使用 NEON 或 Scalar。
 
 ### 运行 Bad-vs-Good 基准
 
@@ -201,6 +210,8 @@ cargo xtask bench
 ---
 
 `FastDivisorU32` 和 `FastDivisorU64` 具有相同的 const 方法：`new`、`divisor`、`is_power_of_two`、`div`、`rem`、`div_rem` 和 `is_multiple_of`。`PowerOfTwo` 提供分宽度的除法、余数与溢出检查对齐运算。`Bitmap64` 支持双向置位遍历、集合运算与 const 更新。
+
+循环中除数固定时，优先使用 `div`、`rem` 或 `div_rem`。若查表得到的除数类型混杂，可用 `FastDivisorU64::div_branchless`、`rem_branchless` 或 `div_rem_branchless` 避免按除数类别分支。
 
 `CacheAligned<T>` 与 `Isolated<T>` 分别至少按 64 和 128 字节对齐，提供相同的值访问与标准 trait；两者可能有填充，不能据此推导 `NoPadding`。`#[cache_line(lines = N)]` 证明恰好占满 N 个 64 字节缓存行，包括 192 和 320 字节记录。`#[isolated]` 使用 128 字节对齐，`#[isolated(full)]` 还证明恰好占满 128 字节。`assert_layout!` 锁定大小、对齐与可选字段偏移。
 
@@ -241,7 +252,7 @@ cargo xtask bench
 
 将 `BENCH_BINARY` 设为 `cargo bench -p uarch --bench main --no-run --locked` 打印的实际可执行文件路径。上面 executable 命令中的一次 operation 是整个基准进程，包括启动和 harness 开销。命名探针的计数包括循环、runner 和启动开销。硬件权限与事件可用性会被检查；不可测量时报告 `NotRun`/`Unsupported`，不会制造 PASS。准确参数见 `cargo xtask <gate> --help`。
 
-`CARGO_TARGET_DIR=/tmp/uarch-check-target cargo xtask lint` 可将产物放到检出之外。代码生成审计仅在探针构建时关闭 LTO，以直接生成原生 ELF；常规 release/bench 构建仍使用 Thin LTO。
+`CARGO_TARGET_DIR="$HOME/.cache/uarch-check-target" cargo xtask lint` 可将产物放到检出之外。代码生成审计仅在探针构建时关闭 LTO，以直接生成原生 ELF；常规 release/bench 构建仍使用 Thin LTO。
 
 ## 平台与工具链支持
 
@@ -295,7 +306,7 @@ UARCH_GEM5_BIN=/path/to/gem5.opt cargo xtask gem5-gate --cpu zen4-o3,zen5-o3
 python3 scripts/gem5/o3_sim.py --profile neoverse-v2 --dump-profile-json
 ```
 
-MCA 对 29 个具体探针按需使用 x86-64、x86-64-v3 或 x86-64-v4 编译。x86 默认模型为 `znver4,znver5,sapphirerapids`；AArch64 在存在对应探针预算时选择 `neoverse-v2`。`--cpu` 优先于 `UARCH_MCA_CPU`；列表禁止空项和非法字符。参考模型使用声明预算，其他模型使用其 1.25 倍。编译目标与建模 CPU 分开报告，不在主机执行其他 CPU 的指令。
+MCA 检查 31 个具体探针，包括 `flow_select_register_cmp_u64` 和 `fast_divisor_u64_div_branchless`。各探针按需使用 x86-64、x86-64-v3 或 x86-64-v4 编译。x86 默认模型为 `znver4,znver5,sapphirerapids`；AArch64 在存在对应探针预算时选择 `neoverse-v2`。`--cpu` 优先于 `UARCH_MCA_CPU`。两者均接受逗号分隔的 LLVM CPU 模型列表，禁止空项和非法字符。参考模型使用声明预算，其他模型使用其 1.25 倍。编译目标与建模 CPU 分开报告，不在主机执行其他 CPU 的指令。
 
 `gem5-gate` 先构建优化 guest 路径，以 N=64 验证全部七个便携探针的原生校验和，再读取 `UARCH_GEM5_BIN` 或从 PATH 查找 `gem5.fast`/`gem5.opt`。显式无效路径失败；缺少模拟器返回 `NotRun` 和非零退出码，不自动下载。静态、无 libc 的 ELF guest 使用原始 write/exit_group 系统调用，仅执行专用探针循环与顺序敏感校验和，不运行参考循环、CLI、perf 或探测器。原生 N=64 校验覆盖七个探针。
 

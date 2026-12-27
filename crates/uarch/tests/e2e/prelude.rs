@@ -69,3 +69,57 @@ fn prelude_exports_prefetch_localities() {
     prefetch_read::<NonTemporal, _>(&value);
     assert_eq!(value, 42);
 }
+
+struct PackedBatch(FastDivisorU64);
+
+const SEVEN: core::num::NonZeroU64 = core::num::NonZeroU64::MIN.saturating_add(6);
+
+impl PackedBatch {
+    #[multiversion(prune)]
+    fn select<A: Arch, T, const N: usize>(&self, arch: A, words: [T; N]) -> [u64; N]
+    where
+        T: Into<u64>,
+    {
+        words.map(|word| {
+            let value = arch.bit_gather(word.into(), 0xf0);
+            let (quotient, remainder) = self.0.div_rem_branchless(value);
+            predicate(remainder == 0).select_register(quotient, remainder)
+        })
+    }
+}
+
+impl uarch::ArchVisitor for PackedBatch {
+    type Output = [u64; 4];
+
+    fn visit<A: Arch>(self, arch: A) -> Self::Output {
+        self.select(arch, [0x0f_u8, 0x61, 0x72, 0xef])
+    }
+}
+
+#[test]
+fn prelude_dispatches_pruned_method() {
+    let divisor = FastDivisorU64::new(SEVEN);
+    assert_eq!(
+        Tier::Scalar(Scalar::new()).dispatch(PackedBatch(divisor)),
+        [0, 6, 1, 2]
+    );
+}
+
+#[cfg(feature = "detect")]
+#[test]
+fn detected_tier_dispatches_pruned_method() -> Result<(), DetectError> {
+    let outcome: DetectOutcome = detect_with_evidence(DetectPolicy {
+        wide: WidePolicy::Auto,
+        ..DetectPolicy::default()
+    })?;
+    assert_eq!(
+        outcome.degraded_to_scalar,
+        outcome.evidence == DomainEvidence::UnverifiedFallback
+    );
+    if outcome.degraded_to_scalar {
+        assert_eq!(outcome.tier.id(), TierId::Scalar);
+    }
+    let divisor = FastDivisorU64::new(SEVEN);
+    assert_eq!(outcome.tier.dispatch(PackedBatch(divisor)), [0, 6, 1, 2]);
+    Ok(())
+}
