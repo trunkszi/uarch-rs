@@ -91,6 +91,26 @@ pub const GATES: &[Gate] = &[
         }),
     },
     Gate {
+        symbol: "fast_divisor_u64_div_branchless",
+        target_arch: "x86_64",
+        deny: &[
+            Instruction::Jcc,
+            Instruction::Div,
+            Instruction::Idiv,
+            Instruction::Udivti3,
+            Instruction::Call,
+        ],
+        require: &[],
+        max_instructions: None,
+        abi: AbiRule::Unchecked,
+        section: None,
+        mca: Some(McaBound {
+            cpu: "znver4",
+            // Sapphire Rapids needs 5.5 cycles with the 1.25 model allowance.
+            max_block_reciprocal_throughput: 4.4,
+        }),
+    },
+    Gate {
         symbol: "fast_divisor_u64_rem",
         target_arch: "x86_64",
         deny: &[

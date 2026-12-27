@@ -25,3 +25,16 @@ fn gate_registry_is_auditable() {
     assert!(GATES.iter().any(|gate| gate.abi == AbiRule::Registers));
     assert!(GATES.iter().any(|gate| gate.abi == AbiRule::MemoryControl));
 }
+
+#[test]
+fn mixed_division_rejects_control_flow() {
+    use uarch_probes::Instruction::{Call, Div, Idiv, Jcc, Udivti3};
+    assert!(GATES.iter().any(|gate| {
+        gate.symbol == "fast_divisor_u64_div_branchless"
+            && gate.target_arch == "x86_64"
+            && [Jcc, Div, Idiv, Udivti3, Call]
+                .iter()
+                .all(|op| gate.deny.contains(op))
+            && gate.mca.is_some_and(|bound| bound.cpu == "znver4")
+    }));
+}

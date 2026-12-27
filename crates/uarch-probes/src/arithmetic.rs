@@ -46,3 +46,10 @@ pub fn power_of_two_align(n: u64) -> u64 {
     use uarch_core::arithmetic::PowerOfTwo;
     PowerOfTwo::<6>::align_down_u64(n) ^ PowerOfTwo::<6>::alignment_offset_u64(n)
 }
+
+/// Audit mixed-divisor lookups independently of parameter generation.
+#[unsafe(no_mangle)]
+#[inline(never)]
+pub fn fast_divisor_u64_div_branchless(divisor: FastDivisorU64, n: u64) -> u64 {
+    divisor.div_branchless(n)
+}
