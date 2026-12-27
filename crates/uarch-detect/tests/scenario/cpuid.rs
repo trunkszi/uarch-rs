@@ -183,3 +183,46 @@ fn family_model_uses_base_family() {
     assert_eq!(family_model(0x0090_0f10), (0x18, 1));
     assert_eq!(family_model(0x00f5_0540), (5, 4));
 }
+
+#[test]
+fn snapshot_matches_linux_aliases() -> Result<(), &'static str> {
+    use super::host::RECORD;
+    use uarch_detect::{cpuid::CpuidSnapshot, host::parse_proc_cpuinfo};
+    let mut src = intel_v4();
+    src.entries.get_mut(&(1, 0)).ok_or("signature")?.ecx |= 1 << 31;
+    src.entries
+        .get_mut(&(0x8000_0001, 0))
+        .ok_or("extended features")?
+        .ecx |= 1 << 8;
+    let text = format!("{RECORD} hypervisor nonstop_tsc 3dnowprefetch");
+    let records: Vec<CpuidSnapshot> = parse_proc_cpuinfo(&text, &[2], &src).ok_or("flags")?;
+    assert_eq!(
+        Some(&records),
+        parse_proc_cpuinfo(&text.replace("abm", "lzcnt"), &[2], &src).as_ref()
+    );
+    let snap = &records[0];
+    for leaf in [0, 1, 7, 0x8000_0001] {
+        assert_eq!(snap.cpuid(leaf, 0), src.cpuid(leaf, 0));
+    }
+    assert_eq!(snap.xcr0(), src.xcr0());
+    assert_eq!(snap.cpuid(0x8000_0000, 0).eax, 0x8000_0007);
+    assert_eq!(snap.cpuid(0x8000_0007, 0).edx, 1 << 8);
+    assert_eq!(snap.cpuid(7, 1), CpuidRegisters::default());
+    Ok(())
+}
+
+#[test]
+fn display_family_round_trips() -> Result<(), &'static str> {
+    use super::host::RECORD;
+    use uarch_detect::{cpuid::family_model, host::parse_proc_cpuinfo};
+    for (family, model) in [(5, 15), (6, 255), (15, 255), (26, 112), (270, 255)] {
+        let other = RECORD
+            .replace("processor : 2", "processor : 7")
+            .replace("family : 6", &format!("family : {family}"))
+            .replace("158", &model.to_string());
+        let records = parse_proc_cpuinfo(&format!("{RECORD}\n\n{other}"), &[2, 7], &intel_v4())
+            .ok_or("representable family")?;
+        assert_eq!(family_model(records[1].cpuid(1, 0).eax), (family, model));
+    }
+    Ok(())
+}

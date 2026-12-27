@@ -13,7 +13,7 @@ pub mod quirks;
 
 pub use cpuid::{CpuidRegisters, CpuidSource, HardwareCpuid};
 pub use error::{AuditError, DetectError};
-pub use host::{CacheLine, HostHardwareAudit, HostReport, Observed};
+pub use host::{CacheLine, DomainEvidence, HostHardwareAudit, HostReport, Observed};
 pub use policy::{
     DetectPolicy, ExecutionDomainPolicy, UnknownPdep, WidePolicy, classify, classify_domain,
 };
@@ -27,10 +27,9 @@ use uarch_tiers::TierId;
 /// in the crate documentation. No affinity or other system state is changed.
 ///
 /// # Deployment & Thread Pinning
-/// On Linux with a multi-CPU affinity mask, this detector needs read access to
-/// every `/dev/cpu/N/cpuid` in that mask to prove per-core ISA support. Device
-/// access is often restricted to root or privileged deployments; file permissions
-/// still apply, including in environments granted `CAP_SYS_RAWIO`.
+/// On Linux x86_64 a multi-CPU mask uses per-CPU CPUID devices first, then
+/// kernel `/proc/cpuinfo` records checked against local CPUID and XCR0.
+/// The host must expose trustworthy kernel files for the audited domain.
 /// Without that evidence, [`ExecutionDomainPolicy::CommonSubset`] returns
 /// `Ok(Tier::Scalar(Scalar::new()))`; [`ExecutionDomainPolicy::RequireHomogeneous`]
 /// returns `Err(DetectError::UnverifiedExecutionDomain)`.
@@ -48,43 +47,54 @@ use uarch_tiers::TierId;
 /// # Errors
 /// Returns `UnverifiedExecutionDomain` when strict verification fails.
 pub fn detect(policy: DetectPolicy) -> Result<Tier, DetectError> {
+    detect_with_evidence(policy).map(|outcome| outcome.tier)
+}
+
+/// Capability and provenance of a single execution-domain observation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DetectOutcome {
+    pub tier: Tier,
+    pub evidence: DomainEvidence,
+    /// False for a verified domain whose common tier is genuinely scalar.
+    pub degraded_to_scalar: bool,
+}
+
+/// Like [`detect`], with explicit evidence and fallback status.
+///
+/// # Errors
+/// Returns [`DetectError::UnverifiedExecutionDomain`] if strict verification fails.
+pub fn detect_with_evidence(policy: DetectPolicy) -> Result<DetectOutcome, DetectError> {
     #[cfg(target_arch = "x86_64")]
-    let id = {
-        match host::execution_domain() {
-            Some(sources) => {
-                let first = sources
-                    .first()
-                    .ok_or(DetectError::UnverifiedExecutionDomain)?;
-                if policy.domain == ExecutionDomainPolicy::RequireHomogeneous
-                    && !sources.iter().all(|src| cpuid::same_isa(first, src))
-                {
-                    return Err(DetectError::UnverifiedExecutionDomain);
-                }
-                classify_domain(&sources, policy)
+    let domain = match host::execution_domain_with_evidence(host::affinity_cpus().as_deref()) {
+        Some((sources, evidence)) => {
+            let first = sources
+                .first()
+                .ok_or(DetectError::UnverifiedExecutionDomain)?;
+            if policy.domain == ExecutionDomainPolicy::RequireHomogeneous
+                && !sources.iter().all(|src| cpuid::same_isa(first, src))
+            {
+                return Err(DetectError::UnverifiedExecutionDomain);
             }
-            None if policy.domain == ExecutionDomainPolicy::CommonSubset => TierId::Scalar,
-            None => return Err(DetectError::UnverifiedExecutionDomain),
+            Some((classify_domain(&sources, policy), evidence))
         }
+        None => None,
     };
     #[cfg(target_arch = "aarch64")]
-    let id = if hwcap::neon_supported() {
-        TierId::Aarch64Neon
-    } else if policy.domain == ExecutionDomainPolicy::RequireHomogeneous {
-        return Err(DetectError::UnverifiedExecutionDomain);
-    } else {
-        TierId::Scalar
-    };
+    let domain =
+        hwcap::neon_supported().then_some((TierId::Aarch64Neon, DomainEvidence::LinuxHwcap));
     #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    let id = {
-        if policy.domain == ExecutionDomainPolicy::RequireHomogeneous {
-            return Err(DetectError::UnverifiedExecutionDomain);
+    let domain = None;
+    let (id, evidence) = match domain {
+        Some(pair) => pair,
+        None if policy.domain == ExecutionDomainPolicy::CommonSubset => {
+            (TierId::Scalar, DomainEvidence::UnverifiedFallback)
         }
-        TierId::Scalar
+        None => return Err(DetectError::UnverifiedExecutionDomain),
     };
 
     // SAFETY: Only real, complete execution-domain evidence reaches a non-scalar
     // arm; Scalar uses the compilation target's universal baseline.
-    Ok(unsafe {
+    let tier = unsafe {
         match id {
             TierId::Scalar => Tier::Scalar(Scalar::new()),
             TierId::X86V3 => Tier::X86V3(X86V3::new_unchecked()),
@@ -92,6 +102,11 @@ pub fn detect(policy: DetectPolicy) -> Result<Tier, DetectError> {
             TierId::X86V4 => Tier::X86V4(X86V4::new_unchecked()),
             TierId::Aarch64Neon => Tier::Aarch64Neon(Aarch64Neon::new_unchecked()),
         }
+    };
+    Ok(DetectOutcome {
+        tier,
+        evidence,
+        degraded_to_scalar: evidence == DomainEvidence::UnverifiedFallback,
     })
 }
 
@@ -100,8 +115,7 @@ pub fn detect(policy: DetectPolicy) -> Result<Tier, DetectError> {
 /// The same lifetime and affinity contract as [`detect`] applies.
 ///
 /// # Deployment & Thread Pinning
-/// On x86_64 Linux, a multi-CPU mask needs read access to each
-/// `/dev/cpu/N/cpuid`, subject to the permissions described in [`detect`].
+/// Multi-CPU masks use the same device and kernel evidence as [`detect`].
 /// Pin the worker thread using `sched_setaffinity` or `taskset -c <cpu>` before
 /// detection to use direct singleton CPU verification without these device files.
 /// Missing domain evidence returns `Err(DetectError::UnverifiedExecutionDomain)`;
@@ -115,7 +129,8 @@ pub fn detect(policy: DetectPolicy) -> Result<Tier, DetectError> {
 pub fn detect_prefetch_write() -> Result<PrefetchWrite, DetectError> {
     #[cfg(target_arch = "x86_64")]
     {
-        let sources = host::execution_domain().ok_or(DetectError::UnverifiedExecutionDomain)?;
+        let (sources, _) = host::execution_domain_with_evidence(host::affinity_cpus().as_deref())
+            .ok_or(DetectError::UnverifiedExecutionDomain)?;
         if sources.is_empty() {
             return Err(DetectError::UnverifiedExecutionDomain);
         }
