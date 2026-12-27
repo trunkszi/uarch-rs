@@ -191,7 +191,7 @@ fn main() -> Result<(), DetectError> {
 }
 ```
 
-`#[multiversion]` 支持自由函数和固有方法，可转发其他类型参数、生命周期、const 泛型与 `where` 约束。将 `arch: A` 放在接收者之后的首个参数位置，并声明 `A: Arch`。默认按传入的 Token 选择实现。`#[multiversion(prune)]` 省略低于编译目标基线的实现，因此传入 Scalar 也可能执行针对更高指令集优化的实现。V3 基线保留 `X86V3SlowPdep`，V4 基线只保留一个 x86 实现，AArch64 NEON 基线省略标量实现。
+`#[multiversion]` 支持自由函数和固有方法，可转发其他类型参数、生命周期、const 泛型与 `where` 约束。固有方法须带 `self`、`mut self`、`&self` 或 `&mut self` 接收者。宏不支持 trait 实现中的方法和无接收者的关联函数。声明 `A: Arch` 后，自由函数将 `arch: A` 放在首位，方法则将其紧接在接收者之后。默认按传入的 Token 选择实现。`#[multiversion(prune)]` 省略低于编译目标基线的实现，因此传入 Scalar 也可能执行针对更高指令集优化的实现。V3 基线保留 `X86V3SlowPdep`，V4 基线只保留一个 x86 实现，AArch64 NEON 基线省略标量实现。
 
 在探测前配置工作线程亲和性，所有使用 Token 的线程都须留在已审计的 CPU 域内。探测器不修改亲和性。Linux x86_64 单 CPU 掩码可直接检查 CPUID 与 XGETBV。多 CPU 时先读取各核的 `/dev/cpu/N/cpuid`，若无法取得完整快照，再用本地 CPUID 与 XCR0 交叉校验可信的 `/proc/cpuinfo` 记录。交叉校验成功后返回 `DomainEvidence::ProcCpuinfoCrossChecked`。
 
@@ -308,15 +308,15 @@ python3 scripts/gem5/o3_sim.py --profile neoverse-v2 --dump-profile-json
 
 MCA 检查 31 个具体探针，包括 `flow_select_register_cmp_u64` 和 `fast_divisor_u64_div_branchless`。各探针按需使用 x86-64、x86-64-v3 或 x86-64-v4 编译。x86 默认模型为 `znver4,znver5,sapphirerapids`；AArch64 在存在对应探针预算时选择 `neoverse-v2`。`--cpu` 优先于 `UARCH_MCA_CPU`。两者均接受逗号分隔的 LLVM CPU 模型列表，禁止空项和非法字符。参考模型使用声明预算，其他模型使用其 1.25 倍。编译目标与建模 CPU 分开报告，不在主机执行其他 CPU 的指令。
 
-`gem5-gate` 先构建优化 guest 路径，以 N=64 验证全部七个便携探针的原生校验和，再读取 `UARCH_GEM5_BIN` 或从 PATH 查找 `gem5.fast`/`gem5.opt`。显式无效路径失败；缺少模拟器返回 `NotRun` 和非零退出码，不自动下载。静态、无 libc 的 ELF guest 使用原始 write/exit_group 系统调用，仅执行专用探针循环与顺序敏感校验和，不运行参考循环、CLI、perf 或探测器。原生 N=64 校验覆盖七个探针。
+`gem5-gate` 先构建优化 guest 路径，以 N=64 验证全部八个便携探针的原生校验和，再读取 `UARCH_GEM5_BIN` 或从 PATH 查找 `gem5.fast`/`gem5.opt`。显式无效路径失败；缺少模拟器返回 `NotRun` 和非零退出码，不自动下载。独立运行的静态 ELF guest 无需 libc、动态解释器或 CLI 运行时。它直接调用 write/exit_group 系统调用，执行单态化的探针与校验和循环。参考结果由宿主机计算。guest 同时接受带或不带 `__gem5-probe` 的两种参数形式。
 
 各组并行执行，并按模型和探针顺序确定性汇总。每组使用固定宽度参数 `0000000512`、`0000002560`、`0000004608` 分别运行，只对原始可加计数做差。相邻窗口 cycles/op 斜率偏差必须不超过 5%，主机独立验证每次 guest 校验和。启动环境与 guest 环境均设置 `GLIBC_TUNABLES=glibc.pthread.rseq=0`。每次运行限制为 120 秒，配置另有模拟 tick 上限。
 
 四个参数模型为 `o3-w6-rob320`、`o3-w8-rob448`、`o3-w6-rob512`、`o3-a64-w6-rob320`。`--dump-profile-json` 展示宽度、队列、功能单元、预测器与缓存配置。`zen4-o3`/`znver4`、`zen5-o3`/`znver5`、`sapphirerapids-o3`/`sapphirerapids`、`neoverse-v2-o3`/`neoverse-v2` 仅是启发式别名，不代表校准过的真实 CPU。guest ELF 与模型 ISA 必须一致；不切换 Atomic/O3，也不向共享探针注入 m5 魔术指令。
 
-归因模式明确标为 `o3-rename-slot`，不等同于硬件 TMA。提交操作数、rename 数和空闲/清除周期参与模型归因；ROB/IQ/LQ/SQ 满事件仅作为独立压力指标。缺失归因输入、异常或歧义统计、负差分、非稳态以及原始槽位比例和超过 105% 均失败。优先使用旧版包含全部提交操作的字段，再兼容排除 NOP 的旧字段。无分支探针要求分支预测错误不超过 0.005/op，所有探针要求内存序违规为零。六个基线探针预算为含循环开销的 32 cycles/op，标量 gather 为 256；正有限 `UARCH_GEM5_MAX_CYCLES_PER_OP` 可覆盖预算。
+归因模式明确标为 `o3-rename-slot`，不等同于硬件 TMA。提交操作数、rename 数和空闲/清除周期参与模型归因；ROB/IQ/LQ/SQ 满事件仅作为独立压力指标。缺失归因输入、异常或歧义统计、负差分、非稳态以及原始槽位比例和超过 105% 均失败。优先使用旧版包含全部提交操作的字段，再兼容排除 NOP 的旧字段。无分支探针要求分支预测错误不超过 0.005/op，所有探针要求内存序违规为零。七个基线探针预算为含循环开销的 32 cycles/op，标量 gather 为 256；正有限 `UARCH_GEM5_MAX_CYCLES_PER_OP` 可覆盖预算。
 
-六个必需探针为 `bitword_low_matches`、`bitword_high_matches`、`flow_select_register_u64`、`flow_select_u64`、`fast_divisor_u64_div`、`fast_divisor_u32_rem`，另测标量 gather。扩展 BMI/VEX/SIMD 在此 Rust runner 中明确报告未准入的 `Unsupported`，不会静默替换为标量实现。假模拟器测试只证明编排和拒绝逻辑，不证明真实 gem5 指令支持、周期精度或硬件性能。
+七个基线探针为 `bitword_low_matches`、`bitword_high_matches`、`flow_select_register_u64`、`flow_select_u64`、`fast_divisor_u64_div`、`fast_divisor_u32_rem`、`fast_divisor_u64_rem`。门禁还会测量 `uarch_arch_scalar_gather`。扩展 BMI/VEX/SIMD 在此 Rust runner 中明确报告未准入的 `Unsupported`，不会静默替换为标量实现。假模拟器测试只证明编排和拒绝逻辑，不证明真实 gem5 指令支持、周期精度或硬件性能。
 
 ## 许可证
 

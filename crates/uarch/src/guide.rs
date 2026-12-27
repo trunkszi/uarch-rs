@@ -84,7 +84,9 @@
 //! - Mark the hot body `#[hot_inline]` (`#[inline(always)]`) and keep cold
 //!   failure paths in `#[cold_sink]` so they land in `.text.unlikely.*`.
 //! - `#[multiversion]` specializes free functions and inherent methods.
-//!   Put `arch: A` first after any receiver, with `A: Arch`. Lifetimes,
+//!   Inherent methods require `self`, `mut self`, `&self`, or `&mut self`.
+//!   Trait impl methods and receiverless associated functions are unsupported.
+//!   Declare `A: Arch` and put `arch: A` first after any receiver. Lifetimes,
 //!   other type and const parameters, and `where` bounds are forwarded.
 //!   The macro supplies target attributes. Avoid adding `#[target_feature]`
 //!   or forcing `#[inline(always)]` on the clones.
