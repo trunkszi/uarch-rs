@@ -59,9 +59,12 @@ fn gem5_guest_matches_host_oracles() -> xtask::Result<()> {
         "bitword_low_matches",
         "bitword_high_matches",
         "flow_select_register_u64",
+        "flow_select_register_cmp_u64",
         "flow_select_u64",
         "fast_divisor_u64_div",
+        "fast_divisor_u64_div_branchless",
         "fast_divisor_u64_rem",
+        "fast_divisor_u64_pow2_rem",
         "fast_divisor_u32_rem",
         "uarch_arch_scalar_gather",
     ] {
@@ -95,8 +98,16 @@ fn gem5_guest_matches_host_oracles() -> xtask::Result<()> {
                             !input
                         }
                     }
-                    "fast_divisor_u64_div" => input / 97,
+                    "flow_select_register_cmp_u64" => {
+                        if input < !input {
+                            input
+                        } else {
+                            !input
+                        }
+                    }
+                    "fast_divisor_u64_div" | "fast_divisor_u64_div_branchless" => input / 97,
                     "fast_divisor_u64_rem" => input % 97,
+                    "fast_divisor_u64_pow2_rem" => input & 63,
                     "fast_divisor_u32_rem" => (input as u32 % 97).into(),
                     _ => (0..32).fold(0, |v, b| v | ((input >> (b * 2)) & 1) << b),
                 };
@@ -291,7 +302,7 @@ system.cpu.dcache.overallMshrMisses::total 0
         "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(stdout.matches("gem5-gate: Pass profile=").count(), 24);
+    assert_eq!(stdout.matches("gem5-gate: Pass profile=").count(), 33);
     for (profile, cycles) in [
         ("o3-w6-rob320", "10.0"),
         ("o3-w8-rob448", "20.0"),

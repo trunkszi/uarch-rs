@@ -1,0 +1,154 @@
+{
+  "coherence_c2c_tma": {
+    "tools": {
+      "rustc-nightly": "^rustc 1\\.\\d+\\.\\d+-nightly",
+      "llvm-nm": "LLVM version 23\\.",
+      "perf": "^perf version \\d",
+      "perf c2c": "",
+      "AMDuProfCLI": "AMDuProfCLI Version \\d",
+      "AMDuProfPcm": "AMDuProfPcm Version \\d",
+      "taskset": "util-linux"
+    },
+    "parameters": {
+      "layouts": ["isolated_128", "cache_aligned_64", "packed_8"],
+      "slope_drift_aggregation": "median_of_trials",
+      "point_multipliers": [1, 5, 9],
+      "branchless_probes": [
+        "flow_select_register_cmp_u64",
+        "fast_divisor_u64_div_branchless"
+      ]
+    },
+    "cases": {
+      "coherence_c2c_tma.c2c_isolated_vs_shared": {
+        "layouts": 3,
+        "packed_hitm": {"min": 1},
+        "isolated_hitm_ratio": {"max": 0.1},
+        "isolated_throughput_gain": {"min": 1.5}
+      },
+      "coherence_c2c_tma.pmu_3pt_branchless_tma": {
+        "points": 3,
+        "probes": {"min": 2},
+        "min_active_ratio": {"min": 0.99},
+        "branch_misses_per_op": {"max": 0.005},
+        "tma_sum_percent": {"min": 99, "max": 101},
+        "r_squared": {"min": 0.999},
+        "slope_drift": {"max": 0.05},
+        "heap_allocations": 0
+      },
+      "coherence_c2c_tma.abba_mixed_divisor_and_select": {
+        "trials": {"quick": 1, "full": 3},
+        "divisor_median_ratio": {"max": 1},
+        "select_median_ratio": {"max": 1},
+        "branch_misses_per_op": {"max": 0.005}
+      }
+    },
+    "negative_controls": {
+      "coherence_c2c_tma.neg_branchy_select_and_64b_sharing": {
+        "violation": "branch_miss_and_hitm_regression_caught",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 2}}
+      }
+    }
+  },
+  "gem5_o3_and_parity": {
+    "tools": {
+      "rustc-nightly": "^rustc 1\\.\\d+\\.\\d+-nightly",
+      "clang-glibc": "^clang version 21\\.",
+      "cmake": "^cmake version ([3-9]|\\d\\d)\\.",
+      "ninja": "^\\d",
+      "llvm-objdump": "LLVM version 23\\.",
+      "llvm-mca": "LLVM version 23\\.",
+      "gem5.opt": "^gem5 version \\d",
+      "perf": "^perf version \\d",
+      "uarch-cpp": ""
+    },
+    "parameters": {
+      "iterations": ["0000000512", "0000002560", "0000004608"],
+      "profiles": {
+        "quick": {"o3-w6-rob320": "znver4", "o3-w8-rob448": "znver5"},
+        "full": {
+          "o3-w6-rob320": "znver4",
+          "o3-w8-rob448": "znver5",
+          "o3-w6-rob512": "sapphirerapids"
+        }
+      },
+      "required_probes": [
+        "flow_select_register_cmp_u64",
+        "fast_divisor_u64_div_branchless",
+        "fast_divisor_u64_pow2_rem"
+      ],
+      "rust_gem5_probes": [
+        "bitword_low_matches",
+        "bitword_high_matches",
+        "flow_select_register_u64",
+        "flow_select_u64",
+        "flow_select_register_cmp_u64",
+        "fast_divisor_u64_div",
+        "fast_divisor_u64_div_branchless",
+        "fast_divisor_u64_rem",
+        "fast_divisor_u64_pow2_rem",
+        "fast_divisor_u32_rem",
+        "uarch_arch_scalar_gather"
+      ],
+      "reference_commit": "4635f7303dea800d345fac522313193b0a2da04e",
+      "cross_language_probes": [
+        "bitword_low_matches",
+        "bitword_high_matches",
+        "flow_select_register_u64",
+        "flow_select_u64",
+        "flow_select_register_cmp_u64",
+        "fast_divisor_u64_div",
+        "fast_divisor_u64_div_branchless",
+        "fast_divisor_u64_rem",
+        "fast_divisor_u64_pow2_rem",
+        "fast_divisor_u32_rem",
+        "x86_v3_gather",
+        "x86_v3_slow_pdep_gather",
+        "uarch_arch_scalar_gather"
+      ],
+      "cross_language_shared_runtime_probes": [
+        "bitword_low_matches",
+        "bitword_high_matches",
+        "flow_select_register_u64",
+        "flow_select_u64",
+        "flow_select_register_cmp_u64",
+        "fast_divisor_u64_div",
+        "fast_divisor_u64_div_branchless",
+        "fast_divisor_u32_rem",
+        "uarch_arch_scalar_gather"
+      ],
+      "cross_language_dimensions": [
+        "instructions",
+        "mca_rthroughput",
+        "gem5_cycles_per_op",
+        "pmu_cycles_per_op"
+      ]
+    },
+    "cases": {
+      "gem5_o3_and_parity.o3_3pt_differential": {
+        "profiles": {"quick": 2, "full": 3},
+        "points": 3,
+        "probes": {"min": 11},
+        "r_squared": {"min": 0.999},
+        "slope_drift": {"max": 0.05},
+        "branch_mispredicts_per_op": {"max": 0.005},
+        "mem_order_violations": 0,
+        "rename_slot_sum_percent": {"max": 105},
+        "checksum_mismatches": 0,
+        "failed_probes": 0
+      },
+      "gem5_o3_and_parity.cross_lang_uarch_cpp": {
+        "pairs": 13,
+        "shared_runtime_pairs": 9,
+        "dimensions": 4,
+        "missing": 0,
+        "failed_pairs": 0
+      }
+    },
+    "negative_controls": {
+      "gem5_o3_and_parity.neg_gem5_checksum_or_branch_regression": {
+        "violation": "gem5_oracle_or_branch_gate_caught",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 1}}
+      }
+    }
+  }
+}

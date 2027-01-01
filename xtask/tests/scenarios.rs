@@ -32,8 +32,12 @@ fn freestanding_guest_has_no_loader() -> xtask::Result<()> {
         "bitword_low_matches",
         "bitword_high_matches",
         "flow_select_register_u64",
+        "flow_select_register_cmp_u64",
         "flow_select_u64",
         "fast_divisor_u64_div",
+        "fast_divisor_u64_div_branchless",
+        "fast_divisor_u64_rem",
+        "fast_divisor_u64_pow2_rem",
         "fast_divisor_u32_rem",
         "uarch_arch_scalar_gather",
     ] {
@@ -102,6 +106,6 @@ fn absent_simulator_remains_notrun() -> xtask::Result<()> {
         .env("PATH", path)
         .output()?;
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("NotRun: gem5.opt/gem5.fast unavailable (verified native freestanding guest checksums on 8 probes)"),"{}",String::from_utf8_lossy(&output.stderr));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("NotRun: gem5.opt/gem5.fast unavailable (verified native freestanding guest checksums on 11 probes)"),"{}",String::from_utf8_lossy(&output.stderr));
     Ok(())
 }

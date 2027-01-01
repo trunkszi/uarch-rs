@@ -1,0 +1,9 @@
+/target/
+/out/
+/fuzz/target/
+/fuzz/artifacts/
+/consumers/nostd_probe/target/
+/consumers/hygiene_check/target/
+**/__pycache__/
+**/.pytest_cache/
+*.pyc

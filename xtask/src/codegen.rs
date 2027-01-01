@@ -508,9 +508,10 @@ unsafe extern "C" fn bcmp(a:*const c_void,b:*const c_void,n:usize)->i32 {
     // SAFETY: The caller provides the same readable ranges required by memcmp.
     unsafe {memcmp(a,b,n)}
 }
-const NAMES:[&str;8]=["bitword_low_matches","bitword_high_matches","flow_select_register_u64","flow_select_u64","fast_divisor_u64_div","fast_divisor_u32_rem","uarch_arch_scalar_gather","fast_divisor_u64_rem"];
+const NAMES:[&str;11]=["bitword_low_matches","bitword_high_matches","flow_select_register_u64","flow_select_u64","fast_divisor_u64_div","fast_divisor_u32_rem","uarch_arch_scalar_gather","fast_divisor_u64_rem","flow_select_register_cmp_u64","fast_divisor_u64_div_branchless","fast_divisor_u64_pow2_rem"];
 fn run_loop<const KIND:usize>(n:u64)->u64 {
     let d64=uarch_probes::gate::FastDivisorU64::new(core::num::NonZeroU64::MIN.saturating_add(96));
+    let d64_pow2=uarch_probes::gate::FastDivisorU64::new(core::num::NonZeroU64::MIN.saturating_add(63));
     let d32=uarch_probes::gate::FastDivisorU32::new(core::num::NonZeroU32::MIN.saturating_add(96));
     let mut checksum=0u64;
     for i in 0..n {
@@ -523,6 +524,9 @@ fn run_loop<const KIND:usize>(n:u64)->u64 {
             4=>uarch_probes::arithmetic::fast_divisor_u64_div(black_box(d64),input),
             5=>u64::from(uarch_probes::arithmetic::fast_divisor_u32_rem(black_box(d32),input as u32)),
             7=>uarch_probes::fast_divisor_u64_rem(black_box(d64),input),
+            8=>uarch_probes::flow::flow_select_register_cmp_u64(input,black_box(!input),input,black_box(!input)),
+            9=>uarch_probes::arithmetic::fast_divisor_u64_div_branchless(black_box(d64),input),
+            10=>uarch_probes::fast_divisor_u64_pow2_rem(black_box(d64_pow2),input),
             _=>uarch_probes::arch::uarch_arch_scalar_gather(input,black_box(0x5555_5555_5555_5555)),
         };
         checksum=checksum.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(black_box(value)^i.wrapping_add(1).wrapping_mul(0xBF58_476D_1CE4_E5B9));
@@ -561,7 +565,7 @@ unsafe extern "C" fn guest_main(stack:*const usize)->! {
         i+=2;
     }
     let (kind,n)=match (probe,n) {(Some(k),Some(n)) if n>0=>(k,n),_=>exit(2)};
-    let checksum=match kind {0=>run_loop::<0>(n),1=>run_loop::<1>(n),2=>run_loop::<2>(n),3=>run_loop::<3>(n),4=>run_loop::<4>(n),5=>run_loop::<5>(n),6=>run_loop::<6>(n),_=>run_loop::<7>(n)};
+    let checksum=match kind {0=>run_loop::<0>(n),1=>run_loop::<1>(n),2=>run_loop::<2>(n),3=>run_loop::<3>(n),4=>run_loop::<4>(n),5=>run_loop::<5>(n),6=>run_loop::<6>(n),7=>run_loop::<7>(n),8=>run_loop::<8>(n),9=>run_loop::<9>(n),_=>run_loop::<10>(n)};
     let mut out=[0u8;160];let mut len=0;
     for part in [b"UARCH_GEM5 probe=".as_slice(),NAMES[kind].as_bytes(),b" n="] {out[len..len+part.len()].copy_from_slice(part);len+=part.len();}
     len+=number(n,&mut out[len..]);out[len..len+10].copy_from_slice(b" checksum=");len+=10;
