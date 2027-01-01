@@ -1,0 +1,29 @@
+[workspace]
+
+[package]
+name = "nostd-probe"
+version = "0.1.0"
+edition = "2024"
+resolver = "3"
+license = "MIT"
+publish = false
+
+[dependencies]
+uarch-tiers = { path = "../../../crates/uarch-tiers", default-features = false }
+uarch-core = { path = "../../../crates/uarch-core", default-features = false }
+uarch-arch = { path = "../../../crates/uarch-arch", default-features = false }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+dead_code = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+
+[profile.release]
+lto = "thin"
+panic = "abort"

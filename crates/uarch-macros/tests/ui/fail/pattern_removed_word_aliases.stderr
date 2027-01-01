@@ -1,22 +1,29 @@
 error[E0599]: no associated function or constant named `from_raw` found for struct `Word` in the current scope
  --> tests/ui/fail/pattern_removed_word_aliases.rs:4:19
   |
-1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
-  | -------------------------------------------------------------------- associated function or constant `from_raw` not found for this struct
-...
 4 |     let _ = Word::from_raw(0);
   |                   ^^^^^^^^ associated function or constant not found in `Word`
   |
-note: if you're trying to build a new `Word` consider using one of the following associated functions:
-      Word::try_from_raw
-      Word::new
+note: if you're trying to build a new `Word` consider using one of the following associated functions
  --> tests/ui/fail/pattern_removed_word_aliases.rs:1:1
   |
 1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  | |
+  | Word::try_from_raw
+  | Word::new
+  |
+ ::: $WORKSPACE/crates/uarch-core/src/bits/word_macro.rs
+  |
+  |         impl $word {
   = help: items from traits can only be used if the trait is implemented and in scope
   = note: the following trait defines an item `from_raw`, perhaps you need to implement it:
           candidate #1: `ExitStatusExt`
+note: associated function or constant `from_raw` not found for this struct
+ --> tests/ui/fail/pattern_removed_word_aliases.rs:1:1
+  |
+1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = note: this error originates in the macro `uarch::bitword` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: there is an associated function `from` with a similar name
   |
@@ -27,17 +34,22 @@ help: there is an associated function `from` with a similar name
 error[E0599]: no method named `apply` found for struct `Word` in the current scope
  --> tests/ui/fail/pattern_removed_word_aliases.rs:5:18
   |
-1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
-  | -------------------------------------------------------------------- method `apply` not found for this struct
-...
+3 |     let word = Word::new(4);
+4 |     let _ = Word::from_raw(0);
 5 |     let _ = word.apply(Word::MODE.patch(2));
   |                  ^^^^^ method not found in `Word`
+  |
+note: method `apply` not found for this struct
+ --> tests/ui/fail/pattern_removed_word_aliases.rs:1:1
+  |
+1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the macro `uarch::bitword` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: no method named `all` found for struct `Word` in the current scope
  --> tests/ui/fail/pattern_removed_word_aliases.rs:6:18
   |
-1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
-  | -------------------------------------------------------------------- method `all` not found for this struct
+3 |     let word = Word::new(4);
 ...
 6 |     let _ = word.all(Word::MODE.eq(3));
   |                  ^^^ method not found in `Word`
@@ -45,12 +57,17 @@ error[E0599]: no method named `all` found for struct `Word` in the current scope
   = help: items from traits can only be used if the trait is implemented and in scope
   = note: the following trait defines an item `all`, perhaps you need to implement it:
           candidate #1: `Iterator`
+note: method `all` not found for this struct
+ --> tests/ui/fail/pattern_removed_word_aliases.rs:1:1
+  |
+1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the macro `uarch::bitword` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: no method named `any` found for struct `Word` in the current scope
  --> tests/ui/fail/pattern_removed_word_aliases.rs:7:18
   |
-1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
-  | -------------------------------------------------------------------- method `any` not found for this struct
+3 |     let word = Word::new(4);
 ...
 7 |     let _ = word.any(Word::MODE.eq(3));
   |                  ^^^ method not found in `Word`
@@ -58,16 +75,27 @@ error[E0599]: no method named `any` found for struct `Word` in the current scope
   = help: items from traits can only be used if the trait is implemented and in scope
   = note: the following trait defines an item `any`, perhaps you need to implement it:
           candidate #1: `Iterator`
+note: method `any` not found for this struct
+ --> tests/ui/fail/pattern_removed_word_aliases.rs:1:1
+  |
+1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the macro `uarch::bitword` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0599]: no method named `none` found for struct `Word` in the current scope
  --> tests/ui/fail/pattern_removed_word_aliases.rs:8:18
   |
-1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
-  | -------------------------------------------------------------------- method `none` not found for this struct
+3 |     let word = Word::new(4);
 ...
 8 |     let _ = word.none(Word::MODE.eq(3));
   |                  ^^^^
   |
+note: method `none` not found for this struct
+ --> tests/ui/fail/pattern_removed_word_aliases.rs:1:1
+  |
+1 | uarch::bitword! { struct Word(u64) { [0] READY, [1..=3] MODE: u8 } }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = note: this error originates in the macro `uarch::bitword` (in Nightly builds, run with -Z macro-backtrace for more info)
 help: there is a method `ne` with a similar name
   |
 8 -     let _ = word.none(Word::MODE.eq(3));

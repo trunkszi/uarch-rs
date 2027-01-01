@@ -1,0 +1,133 @@
+{
+  "formal_fuzz_san": {
+    "tools": {
+      "rustc-nightly": "^rustc 1\\.\\d+\\.\\d+-nightly",
+      "cargo-fuzz": "^cargo-fuzz ",
+      "cargo-miri": "^miri "
+    },
+    "parameters": {
+      "fuzz_rss_limit_mb": 1024,
+      "x86_tiers": ["Scalar", "X86V3", "X86V3SlowPdep", "X86V4"],
+      "miri_packages": ["uarch-core", "uarch-arch", "uarch-detect"],
+      "concurrent_entry_points": [
+        "detect",
+        "detect_with_evidence",
+        "HostHardwareAudit::probe",
+        "dispatch_kernel"
+      ]
+    },
+    "cases": {
+      "formal_fuzz_san.oracle_arithmetic_bits_arch": {
+        "random_inputs": {"quick": {"min": 1000000}, "full": {"min": 10000000}},
+        "x86_tiers": 4,
+        "mismatches": 0
+      },
+      "formal_fuzz_san.fuzz_host_parsers": {
+        "runs": {"quick": {"min": 1000}, "full": {"min": 10000}},
+        "seconds": {"quick": {"min": 8}, "full": {"min": 60}},
+        "crashes": 0
+      },
+      "formal_fuzz_san.fuzz_cpuid_policy": {
+        "runs": {"quick": {"min": 1000}, "full": {"min": 10000}},
+        "seconds": {"quick": {"min": 8}, "full": {"min": 60}},
+        "crashes": 0
+      },
+      "formal_fuzz_san.fuzz_fast_divisor": {
+        "runs": {"quick": {"min": 1000}, "full": {"min": 10000}},
+        "seconds": {"quick": {"min": 8}, "full": {"min": 60}},
+        "crashes": 0
+      },
+      "formal_fuzz_san.fuzz_bit_algebra": {
+        "runs": {"quick": {"min": 1000}, "full": {"min": 10000}},
+        "seconds": {"quick": {"min": 8}, "full": {"min": 60}},
+        "crashes": 0
+      },
+      "formal_fuzz_san.fuzz_pool_text": {
+        "runs": {"quick": {"min": 1000}, "full": {"min": 10000}},
+        "seconds": {"quick": {"min": 8}, "full": {"min": 60}},
+        "crashes": 0
+      },
+      "formal_fuzz_san.miri_sb_tb_matrix": {
+        "borrowing_models": 2,
+        "packages": 3,
+        "tests_passed": {"min": 1},
+        "ub_reports": 0
+      },
+      "formal_fuzz_san.san_nightly_asan": {
+        "checks": {"min": 1},
+        "failures": 0,
+        "sanitizer_reports": 0
+      },
+      "formal_fuzz_san.san_nightly_tsan": {
+        "threads": {"min": 8},
+        "entry_points": 4,
+        "data_races": 0
+      }
+    },
+    "negative_controls": {
+      "formal_fuzz_san.neg_oracle_or_miri_ub_injected": {
+        "violation": "oracle_or_miri_ub_defect_caught",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 2}}
+      }
+    }
+  },
+  "domain_isa_matrix": {
+    "tools": {
+      "rustc-nightly": "^rustc 1\\.\\d+\\.\\d+-nightly",
+      "taskset": "util-linux"
+    },
+    "parameters": {
+      "evidence": [
+        "DirectSingleton",
+        "PerCpuCpuidDevice",
+        "ProcCpuinfoCrossChecked",
+        "UnverifiedFallback"
+      ],
+      "linux_flag_aliases": ["pni", "cx16", "abm", "3dnowprefetch", "nonstop_tsc"],
+      "downclocking_models": [
+        "6:0x55",
+        "6:0x6a",
+        "6:0x6c",
+        "6:0x7d",
+        "6:0x7e",
+        "6:0x8c",
+        "6:0x8d",
+        "6:0xa7"
+      ],
+      "environments": ["bare_metal", "hypervisor"],
+      "wide_policies": ["Max256", "Auto", "Allow512"],
+      "live_cpu_lists": ["0", "0,1"],
+      "aarch64_features": ["neon", "sve", "sve2"]
+    },
+    "cases": {
+      "domain_isa_matrix.cpuinfo_and_domain_fsm": {
+        "evidence_kinds": 4,
+        "flag_aliases": 5,
+        "rejected_records": {"min": 1},
+        "affinity_changes_rejected": {"min": 1},
+        "failures": 0
+      },
+      "domain_isa_matrix.wide_quirks_truth_table": {
+        "downclocking_models": 8,
+        "combinations": {"min": 48},
+        "mismatches": 0
+      },
+      "domain_isa_matrix.live_host_affinity": {
+        "domains": 2,
+        "unverified_domains": 0,
+        "failures": 0
+      },
+      "domain_isa_matrix.aarch64_hwcap_policy": {
+        "combinations": {"min": 8},
+        "ir_checks": {"min": 3},
+        "mismatches": 0
+      }
+    },
+    "negative_controls": {
+      "domain_isa_matrix.neg_unverified_domain_mint": {
+        "violation": "unverified_domain_rejected",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 1}}
+      }
+    }
+  }
+}

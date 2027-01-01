@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/uarch-tiers", "crates/uarch-core", "crates/uarch-arch", "crates/uarch-detect", "crates/uarch-macros", "crates/uarch", "crates/uarch-probes", "crates/uarch-audit", "xtask"]
+exclude = ["qualification", "qualification/fuzz", "qualification/consumers/nostd_probe", "qualification/consumers/hygiene_check"]
 resolver = "3"
 
 [workspace.package]

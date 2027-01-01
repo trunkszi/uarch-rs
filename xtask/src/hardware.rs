@@ -121,25 +121,34 @@ pub(crate) enum Probe {
     BitwordHighMatches,
     #[value(name = "flow_select_register_u64")]
     FlowSelectRegisterU64,
+    #[value(name = "flow_select_register_cmp_u64")]
+    FlowSelectRegisterCmpU64,
     #[value(name = "flow_select_u64")]
     FlowSelectU64,
     #[value(name = "fast_divisor_u64_div")]
     FastDivisorU64Div,
+    #[value(name = "fast_divisor_u64_div_branchless")]
+    FastDivisorU64DivBranchless,
     #[value(name = "fast_divisor_u32_rem")]
     FastDivisorU32Rem,
     #[value(name = "fast_divisor_u64_rem")]
     FastDivisorU64Rem,
+    #[value(name = "fast_divisor_u64_pow2_rem")]
+    FastDivisorU64Pow2Rem,
     #[value(name = "uarch_arch_scalar_gather")]
     ScalarGather,
 }
-const BASELINE_PROBES: [Probe; 7] = [
+const BASELINE_PROBES: [Probe; 10] = [
     Probe::BitwordLowMatches,
     Probe::BitwordHighMatches,
     Probe::FlowSelectRegisterU64,
+    Probe::FlowSelectRegisterCmpU64,
     Probe::FlowSelectU64,
     Probe::FastDivisorU64Div,
+    Probe::FastDivisorU64DivBranchless,
     Probe::FastDivisorU32Rem,
     Probe::FastDivisorU64Rem,
+    Probe::FastDivisorU64Pow2Rem,
 ];
 const PROBES_PER_MODEL: usize = BASELINE_PROBES.len() + 1;
 impl Probe {
@@ -148,10 +157,13 @@ impl Probe {
             Self::BitwordLowMatches => "bitword_low_matches",
             Self::BitwordHighMatches => "bitword_high_matches",
             Self::FlowSelectRegisterU64 => "flow_select_register_u64",
+            Self::FlowSelectRegisterCmpU64 => "flow_select_register_cmp_u64",
             Self::FlowSelectU64 => "flow_select_u64",
             Self::FastDivisorU64Div => "fast_divisor_u64_div",
+            Self::FastDivisorU64DivBranchless => "fast_divisor_u64_div_branchless",
             Self::FastDivisorU32Rem => "fast_divisor_u32_rem",
             Self::FastDivisorU64Rem => "fast_divisor_u64_rem",
+            Self::FastDivisorU64Pow2Rem => "fast_divisor_u64_pow2_rem",
             Self::ScalarGather => "uarch_arch_scalar_gather",
         }
     }
@@ -161,7 +173,9 @@ impl Probe {
             Self::BitwordLowMatches
                 | Self::BitwordHighMatches
                 | Self::FlowSelectRegisterU64
+                | Self::FlowSelectRegisterCmpU64
                 | Self::FlowSelectU64
+                | Self::FastDivisorU64DivBranchless
         )
     }
 }
@@ -214,6 +228,8 @@ fn probe_checksum(probe: Probe, iterations: u64) -> u64 {
     use std::hint::black_box;
     let divisor64 =
         uarch_probes::gate::FastDivisorU64::new(std::num::NonZeroU64::MIN.saturating_add(96));
+    let divisor64_pow2 =
+        uarch_probes::gate::FastDivisorU64::new(std::num::NonZeroU64::MIN.saturating_add(63));
     let divisor32 =
         uarch_probes::gate::FastDivisorU32::new(std::num::NonZeroU32::MIN.saturating_add(96));
     let mut checksum = 0;
@@ -227,6 +243,12 @@ fn probe_checksum(probe: Probe, iterations: u64) -> u64 {
                 input,
                 black_box(!input),
             ),
+            Probe::FlowSelectRegisterCmpU64 => uarch_probes::flow::flow_select_register_cmp_u64(
+                input,
+                black_box(!input),
+                input,
+                black_box(!input),
+            ),
             Probe::FlowSelectU64 => uarch_probes::flow::flow_select_u64(
                 black_box(input & 1 == 0),
                 input,
@@ -235,8 +257,17 @@ fn probe_checksum(probe: Probe, iterations: u64) -> u64 {
             Probe::FastDivisorU64Rem => {
                 uarch_probes::fast_divisor_u64_rem(black_box(divisor64), input)
             }
+            Probe::FastDivisorU64Pow2Rem => {
+                uarch_probes::fast_divisor_u64_pow2_rem(black_box(divisor64_pow2), input)
+            }
             Probe::FastDivisorU64Div => {
                 uarch_probes::arithmetic::fast_divisor_u64_div(black_box(divisor64), input)
+            }
+            Probe::FastDivisorU64DivBranchless => {
+                uarch_probes::arithmetic::fast_divisor_u64_div_branchless(
+                    black_box(divisor64),
+                    input,
+                )
             }
             Probe::FastDivisorU32Rem => {
                 uarch_probes::arithmetic::fast_divisor_u32_rem(black_box(divisor32), input as u32)
@@ -267,8 +298,16 @@ fn reference_probe_checksum(probe: Probe, iterations: u64) -> u64 {
                     !input
                 }
             }
-            Probe::FastDivisorU64Div => input / 97,
+            Probe::FlowSelectRegisterCmpU64 => {
+                if input < !input {
+                    input
+                } else {
+                    !input
+                }
+            }
+            Probe::FastDivisorU64Div | Probe::FastDivisorU64DivBranchless => input / 97,
             Probe::FastDivisorU64Rem => input % 97,
+            Probe::FastDivisorU64Pow2Rem => input & 63,
             Probe::FastDivisorU32Rem => (input as u32 % 97).into(),
             Probe::ScalarGather => (0..32).fold(0, |v, b| v | ((input >> (b * 2)) & 1) << b),
         };

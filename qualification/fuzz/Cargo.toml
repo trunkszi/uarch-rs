@@ -1,0 +1,68 @@
+[workspace]
+
+[package]
+name = "uarch-qual-fuzz"
+version = "0.1.0"
+edition = "2024"
+resolver = "3"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = { version = "0.4", default-features = false, features = ["link_libfuzzer"] }
+uarch-core = { path = "../../crates/uarch-core", default-features = false }
+uarch-detect = { path = "../../crates/uarch-detect", default-features = false }
+uarch-tiers = { path = "../../crates/uarch-tiers", default-features = false }
+
+[[bin]]
+name = "fuzz_host_parsers"
+path = "fuzz_targets/fuzz_host_parsers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_cpuid_policy"
+path = "fuzz_targets/fuzz_cpuid_policy.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_fast_divisor"
+path = "fuzz_targets/fuzz_fast_divisor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_bit_algebra"
+path = "fuzz_targets/fuzz_bit_algebra.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_pool_text"
+path = "fuzz_targets/fuzz_pool_text.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+dead_code = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+clone_on_copy = "deny"
+redundant_clone = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"

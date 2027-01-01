@@ -1,0 +1,6 @@
+!processor : 2
+vendor_id : AuthenticAMD
+cpu family : 26
+model : 112
+cpuid level : 6
+flags : pni

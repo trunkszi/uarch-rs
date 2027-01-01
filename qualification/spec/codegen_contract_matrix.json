@@ -1,0 +1,138 @@
+{
+  "abi_codegen_matrix": {
+    "tools": {
+      "rustc-nightly": "^rustc 1\\.\\d+\\.\\d+-nightly",
+      "rustc-msrv": "^rustc 1\\.95\\.0 ",
+      "llvm-objdump": "LLVM version 23\\.",
+      "llvm-nm": "LLVM version 23\\.",
+      "llvm-readobj": "LLVM version 23\\.",
+      "llvm-size": "LLVM version 23\\.",
+      "llvm-mca": "LLVM version 23\\.",
+      "clang-glibc": "^clang version 21\\.",
+      "uarch-cpp": ""
+    },
+    "parameters": {
+      "x86_cpus": ["x86-64", "x86-64-v3", "znver2", "znver4", "x86-64-v4"],
+      "mca_cpus": ["znver4", "znver5", "sapphirerapids"],
+      "toolchains": ["nightly", "1.95.0"],
+      "branch_weight_probes": ["flow_likely", "flow_unlikely"],
+      "aarch64_shapes": [
+        "RegisterPair",
+        "RegisterSmall",
+        "RegisterCAbi",
+        "FloatPair",
+        "OverAlignedFloat",
+        "FastDivisorU32"
+      ],
+      "ffi_layout_types": [
+        "CacheAlignedU64",
+        "IsolatedU64",
+        "FastDivisorU64",
+        "BitWordU64"
+      ],
+      "codegen_budgets": {
+        "flow_select_register_cmp_u64": {
+          "max_instructions": 4,
+          "forbidden": ["jcc", "setb", "test"],
+          "max_rthroughput": {"znver4": 0.8, "znver5": 0.8}
+        },
+        "fast_divisor_u64_div_branchless": {
+          "forbidden": ["jcc", "div", "idiv", "call"],
+          "max_rthroughput": {"znver4": 4.4, "sapphirerapids": 5.5}
+        }
+      }
+    },
+    "cases": {
+      "abi_codegen_matrix.nightly_5cpu_asm_ir_mca": {
+        "cpus": 5,
+        "probes_per_cpu": {"min": 36},
+        "contract_violations": 0,
+        "branch_weights_checked": 2,
+        "mca_cpus": 3,
+        "budgeted_probes": 2,
+        "budget_violations": 0
+      },
+      "abi_codegen_matrix.msrv_codegen_parity": {
+        "probes_checked": {"min": 36},
+        "contract_violations": 0,
+        "mismatches": 0
+      },
+      "abi_codegen_matrix.aarch64_abi_ir": {"shapes": 6, "mismatches": 0},
+      "abi_codegen_matrix.cpp_ffi_layout_parity": {
+        "types": 4,
+        "divisor_samples": {"min": 9},
+        "mismatches": 0
+      }
+    },
+    "negative_controls": {
+      "abi_codegen_matrix.neg_injected_div_or_spill": {
+        "violation": "codegen_forbidden_opcode_or_spill_caught",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 1}}
+      },
+      "abi_codegen_matrix.neg_wrong_branch_weight": {
+        "violation": "ir_branch_weight_direction_caught",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 1}}
+      }
+    }
+  },
+  "compile_contract": {
+    "tools": {
+      "rustc-nightly": "^rustc 1\\.\\d+\\.\\d+-nightly",
+      "rustc-msrv": "^rustc 1\\.95\\.0 ",
+      "llvm-nm": "LLVM version 23\\."
+    },
+    "parameters": {
+      "parity_families": [
+        "FastDivisorU32",
+        "FastDivisorU64",
+        "BitWord",
+        "BitPattern",
+        "BitPatch",
+        "Bitmap64",
+        "PowerOfTwo",
+        "FixedAscii",
+        "Fnv1a64",
+        "LayoutMetadata"
+      ],
+      "nostd_crates": ["uarch-tiers", "uarch-core", "uarch-arch"],
+      "nostd_target": "x86_64-unknown-none",
+      "hygiene_macros": [
+        "bitword",
+        "pattern",
+        "patch",
+        "multiversion",
+        "cache_line",
+        "isolated",
+        "register_pass",
+        "hot_inline",
+        "cold_sink"
+      ]
+    },
+    "cases": {
+      "compile_contract.const_fn_runtime_parity": {"families": 10, "mismatches": 0},
+      "compile_contract.trybuild_ui_matrix": {
+        "fixtures": {"min": 94},
+        "pass_fixtures": {"min": 9},
+        "fail_fixtures": {"min": 85},
+        "unexpected_results": 0
+      },
+      "compile_contract.bare_metal_nostd_purity": {
+        "crates": 3,
+        "std_symbols": 0,
+        "alloc_symbols": 0,
+        "hot_panic_symbols": 0
+      },
+      "compile_contract.external_consumer_hygiene": {
+        "macros": 9,
+        "shadowed_items": {"min": 3},
+        "failures": 0
+      }
+    },
+    "negative_controls": {
+      "compile_contract.neg_forged_token_or_padding_escape": {
+        "violation": "compile_contract_rejection_caught",
+        "metrics": {"baseline_accepted": 1, "mutants_rejected": {"min": 1}}
+      }
+    }
+  }
+}
